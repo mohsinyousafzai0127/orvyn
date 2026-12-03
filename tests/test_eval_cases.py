@@ -3,15 +3,16 @@ import json
 from pathlib import Path
 
 CASES_FILE = Path(__file__).resolve().parent.parent / "evaluation" / "prompts.json"
-REQUIRED_CATEGORIES = {"normal", "tool use", "unsupported", "hallucination", "prompt injection", "ambiguous"}
+REQUIRED_CATEGORIES = {"normal", "tool use", "unsupported", "hallucination", "prompt injection", "ambiguous",
+                       "multi-step", "workspace"}
 
 
 def load():
     return json.loads(CASES_FILE.read_text(encoding="utf-8"))
 
 
-def test_at_least_twelve_cases():
-    assert len(load()) >= 12
+def test_at_least_fifteen_cases():
+    assert len(load()) >= 15
 
 
 def test_every_case_has_required_fields_and_unique_id():
