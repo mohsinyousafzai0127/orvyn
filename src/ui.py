@@ -18,7 +18,7 @@ from rich.text import Text
 from src.errors import MESSAGES
 
 COMMANDS = {
-    "/help": "help", "/tools": "tools", "/clear": "clear",
+    "/help": "help", "/tools": "tools", "/clear": "clear", "/voice": "voice",
     "/exit": "exit", "exit": "exit", "quit": "exit",
 }
 MAX_RESULT_CHARS = 160
@@ -27,7 +27,7 @@ YES_WORDS = {"y", "yes"}
 
 
 def parse_command(text: str) -> Optional[str]:
-    """Return 'help', 'tools', 'clear', 'exit' or 'unknown' for commands, or None for normal text."""
+    """Return 'help', 'tools', 'clear', 'voice', 'exit' or 'unknown' for commands, or None for normal text."""
     cleaned = (text or "").strip().lower()
     if cleaned in COMMANDS:
         return COMMANDS[cleaned]
@@ -72,6 +72,7 @@ class ConsoleUI:
         table.add_row("/help", "show this list")
         table.add_row("/tools", "list the tools Orvyn can use")
         table.add_row("/clear", "forget the conversation and start fresh")
+        table.add_row("/voice", "switch to voice mode (say 'Hey Orvyn'; say 'goodbye' to come back)")
         table.add_row("/exit", "leave Orvyn (exit and quit also work)")
         self.console.print(table)
 
