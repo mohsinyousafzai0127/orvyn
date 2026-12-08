@@ -1,4 +1,8 @@
-"""Command-line interface for Orvyn with a live agent trace. Run with: python -m src.main"""
+"""Command-line interface for Orvyn with a live agent trace.
+
+Text console:   python -m src.main
+Voice mode:     python -m src.main --voice      (or type /voice inside the console)
+"""
 import logging
 import sys
 import time
@@ -7,8 +11,10 @@ from src import approval, config
 from src.agent import Orvyn
 from src.config import ConfigError
 from src.errors import friendly_error, setup_logging
+from src.modes import parse_args
 from src.tools import TOOLS
 from src.ui import ConsoleUI, parse_command
+from src.voice.session import run_voice_session
 
 
 def _use_utf8() -> None:
@@ -20,7 +26,8 @@ def _use_utf8() -> None:
             pass
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    args = parse_args(argv)
     _use_utf8()
     setup_logging()
     ui = ConsoleUI()
@@ -34,8 +41,16 @@ def main() -> int:
         ui.error(friendly_error(exc))
         return 1
 
-    approval.set_approver(ui.ask_approval)  # file writes always ask the user first
+    def use_text_approval() -> None:
+        approval.set_approver(ui.ask_approval)  # file writes always ask the user first
+
+    use_text_approval()
     ui.banner(config.get_model_name(), config.PROMPT_VERSION, TOOLS)
+
+    if args.voice:  # started with --voice: leave the program when voice mode ends
+        started = run_voice_session(orvyn, ui, restore=use_text_approval)
+        ui.info("Goodbye!")
+        return 0 if started else 1
 
     while True:
         try:
@@ -57,6 +72,9 @@ def main() -> int:
         elif command == "clear":
             orvyn.reset()
             ui.info("Conversation cleared.")
+        elif command == "voice":
+            if run_voice_session(orvyn, ui, restore=use_text_approval):
+                ui.info("Back in text mode.")
         elif command == "unknown":
             ui.info("Unknown command. Type /help to see the commands.")
         else:

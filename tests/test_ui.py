@@ -19,7 +19,7 @@ def make_ui(answers=None):
 
 # ---------- commands and formatting ----------
 @pytest.mark.parametrize("text, expected", [
-    ("/help", "help"), ("/TOOLS", "tools"), ("  /clear ", "clear"),
+    ("/help", "help"), ("/TOOLS", "tools"), ("  /clear ", "clear"), ("/voice", "voice"),
     ("/exit", "exit"), ("exit", "exit"), ("Quit", "exit"),
     ("/banana", "unknown"), ("open notepad", None), ("", None),
 ])
@@ -47,7 +47,7 @@ def test_banner_help_and_tools_screens():
     ui.tools(tools.TOOLS)
     text = out.getvalue()
     assert "Orvyn" in text and "gemini-test" in text and "Tools: 5" in text
-    for command in ("/help", "/tools", "/clear", "/exit"):
+    for command in ("/help", "/tools", "/clear", "/voice", "/exit"):
         assert command in text
     for tool in tools.TOOLS:
         assert tool.name in text
