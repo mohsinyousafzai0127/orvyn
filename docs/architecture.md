@@ -199,3 +199,37 @@ Text versions of the same screens:
 | [Clear conversation]                [Save]       |
 +--------------------------------------------------+
 ```
+
+## 8. Voice mode
+
+Voice mode is a thin layer around the same agent. It can be started three ways: `python -m src.main --voice`, `python voice_main.py` (the same thing), or `/voice` inside the text console. All three call `voice/session.py`, which passes `Orvyn.ask()` to the voice loop as a plain function, so `agent.py`, `tools.py` and `workspace.py` are unchanged. The text console stays the default.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant WW as voice/wakeword.py
+    participant STT as voice/stt.py
+    participant Loop as voice/loop.py
+    participant Agent as Orvyn agent
+    participant TTS as voice/tts.py
+    participant VA as voice/approval.py
+    WW->>WW: listen for "Hey Orvyn" (hey_orvyn.onnx)
+    Note over User,TTS: Started by --voice, voice_main.py or /voice (session.py)
+    User->>WW: Hey Orvyn
+    WW->>STT: wake word detected
+    User->>STT: spoken request
+    STT->>Loop: text
+    Loop->>Agent: ask(text)
+    opt the agent calls write_file
+        Agent->>VA: approval request
+        VA->>TTS: speak short description
+        User->>VA: yes or no
+        VA-->>Agent: true only for a clear yes
+    end
+    Agent-->>Loop: reply
+    Loop->>TTS: speak cleaned reply
+    TTS-->>User: spoken answer
+```
+
+**Rationale:** the voice layer only converts speech to text and text to speech. File writes still pass through the default-deny approval gate, and an unclear spoken answer counts as "no".
+
