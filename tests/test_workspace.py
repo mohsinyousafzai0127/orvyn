@@ -177,7 +177,7 @@ def test_list_shows_files_and_limits_long_listings(sandbox):
 # ---------- tools, allowlist and prompt ----------
 def test_workspace_tools_are_exposed_to_the_agent():
     assert {t.name for t in workspace.WORKSPACE_TOOLS} == {"list_files", "read_file", "write_file"}
-    assert {t.name for t in tools.TOOLS} == {"open_app", "get_weather", "list_files", "read_file", "write_file"}
+    assert {"list_files", "read_file", "write_file"} <= {t.name for t in tools.TOOLS}
 
 
 def test_tool_wrappers_pass_results_through(sandbox):

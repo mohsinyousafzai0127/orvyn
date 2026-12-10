@@ -11,6 +11,7 @@ import webbrowser
 import requests
 from langchain_core.tools import tool
 
+from src.scene_tools import SCENE_TOOLS
 from src.workspace import WORKSPACE_TOOLS
 
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
@@ -119,4 +120,4 @@ def get_weather(location: str) -> str:
     return fetch_weather(location)
 
 
-TOOLS = [open_app, get_weather] + WORKSPACE_TOOLS
+TOOLS = [open_app, get_weather] + WORKSPACE_TOOLS + SCENE_TOOLS

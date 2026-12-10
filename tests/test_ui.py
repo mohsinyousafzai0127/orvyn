@@ -46,7 +46,7 @@ def test_banner_help_and_tools_screens():
     ui.help()
     ui.tools(tools.TOOLS)
     text = out.getvalue()
-    assert "Orvyn" in text and "gemini-test" in text and "Tools: 5" in text
+    assert "Orvyn" in text and "gemini-test" in text and f"Tools: {len(tools.TOOLS)}" in text
     for command in ("/help", "/tools", "/clear", "/voice", "/exit"):
         assert command in text
     for tool in tools.TOOLS:
