@@ -65,10 +65,12 @@ def describe_objects(objects) -> str:
 # ---------- the tools the model can call ----------
 @tool
 def add_object(kind: str, name: str, x: float = 0.0, y: float = 0.0, z: float = 0.0, size: float = 1.0) -> str:
-    """Add a 3D object to the scene. kind: cube, sphere, cylinder, cone or plane.
-    name: a short, unique, lowercase name such as 'box' or 'red_ball' (re-using a name replaces that object).
-    x, y, z: where the object's bottom centre goes, in metres (z = height of its bottom).
-    size: overall size in metres (default 1)."""
+    """Add a 3D object to the scene. kind: a shape (cube, sphere, cylinder, cone, plane) or a ready-made
+    preset (table, chair, lamp, goblet). Use a preset whenever the user asks for one of those things.
+    name: a short, unique, lowercase name such as 'table' or 'red_ball' (re-using a name replaces that object).
+    x, y, z: where the object's bottom centre goes, in metres (z = height of its bottom; to put it ON another
+    object use that object's top). size: for shapes, the size in metres; for presets, a scale where 1 is
+    normal real-life size (default 1). The reply tells you the new object's top height."""
     return run_command("add_object", kind=kind, name=name, x=x, y=y, z=z, size=size)
 
 

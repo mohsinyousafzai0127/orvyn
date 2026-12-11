@@ -30,7 +30,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -45,6 +45,42 @@ MAX_REQUEST_BYTES = 65_536
 MAX_NAME_CHARS = 60        # Blender names can be at most 63 bytes
 MAX_COORD = 1000.0
 PRIMITIVES = ("cube", "sphere", "cylinder", "cone", "plane")
+
+# Presets are RECIPES: a list of simple parts that are joined into ONE object, so colour, move,
+# rotate and scale work on the whole thing. Sizes are real-life metres for size=1.
+#   ("box", width_x, depth_y, height_z, x, y, z_bottom)
+#   ("cylinder", radius_bottom, radius_top, height, x, y, z_bottom)   (radius_top 0 = cone)
+WOOD = (0.55, 0.35, 0.17)
+PRESETS = {
+    "table": {"color": WOOD, "parts": [
+        ("box", 1.4, 0.8, 0.05, 0, 0, 0.70),                      # table top
+        ("box", 0.06, 0.06, 0.70, 0.62, 0.32, 0), ("box", 0.06, 0.06, 0.70, -0.62, 0.32, 0),
+        ("box", 0.06, 0.06, 0.70, 0.62, -0.32, 0), ("box", 0.06, 0.06, 0.70, -0.62, -0.32, 0),
+    ]},
+    "chair": {"color": WOOD, "parts": [
+        ("box", 0.45, 0.45, 0.05, 0, 0, 0.40),                    # seat
+        ("box", 0.04, 0.04, 0.40, 0.19, 0.19, 0), ("box", 0.04, 0.04, 0.40, -0.19, 0.19, 0),
+        ("box", 0.04, 0.04, 0.40, 0.19, -0.19, 0), ("box", 0.04, 0.04, 0.40, -0.19, -0.19, 0),
+        ("box", 0.45, 0.04, 0.45, 0, 0.205, 0.45),                # backrest (at the back, +y)
+    ]},
+    "lamp": {"color": (1.0, 0.8, 0.4), "parts": [
+        ("cylinder", 0.12, 0.12, 0.03, 0, 0, 0),                  # base
+        ("cylinder", 0.015, 0.015, 0.35, 0, 0, 0.03),             # pole
+        ("cylinder", 0.18, 0.09, 0.20, 0, 0, 0.35),               # shade
+    ]},
+    "goblet": {"color": (1.0, 0.7, 0.1), "parts": [
+        ("cylinder", 0.07, 0.07, 0.015, 0, 0, 0),                 # foot
+        ("cylinder", 0.012, 0.012, 0.12, 0, 0, 0.015),            # stem
+        ("cylinder", 0.025, 0.08, 0.06, 0, 0, 0.135),             # lower bowl, widening
+        ("cylinder", 0.08, 0.085, 0.10, 0, 0, 0.195),             # upper bowl
+    ]},
+}
+KINDS = PRIMITIVES + tuple(PRESETS)
+
+
+def preset_height(kind: str) -> float:
+    """Height in metres of a preset at size 1 (the top of its highest part)."""
+    return max(part[6] + part[3] for part in PRESETS[kind]["parts"])
 
 
 class CommandError(Exception):
@@ -87,11 +123,25 @@ def _scene():
 
 
 # ---------- building meshes ----------
+def _build_preset(bm, kind: str, size: float) -> None:
+    """Add every part of a preset recipe to the bmesh, then scale the whole thing by size."""
+    for shape, a, b, c, x, y, z in PRESETS[kind]["parts"]:
+        if shape == "box":
+            verts = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+            bmesh.ops.scale(bm, vec=(a, b, c), verts=verts)
+        else:  # cylinder (or cone when the top radius is 0)
+            verts = bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=a, radius2=b, depth=c)["verts"]
+        bmesh.ops.translate(bm, vec=(x, y, z + c / 2), verts=verts)  # parts are made centred; c is the height
+    bmesh.ops.scale(bm, vec=(size, size, size), verts=bm.verts)  # the origin is at the bottom, so it stays on the floor
+
+
 def _build_mesh(kind: str, size: float, name: str):
     """Make a mesh of the given kind and size, with its origin at the bottom centre."""
     half = size / 2
     bm = bmesh.new()
-    if kind == "cube":
+    if kind in PRESETS:
+        _build_preset(bm, kind, size)
+    elif kind == "cube":
         bmesh.ops.create_cube(bm, size=size)
     elif kind == "sphere":
         bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=half)
@@ -102,7 +152,7 @@ def _build_mesh(kind: str, size: float, name: str):
     else:  # plane: four corners and one face, lying flat
         corners = [bm.verts.new((x, y, 0.0)) for x, y in ((-half, -half), (half, -half), (half, half), (-half, half))]
         bm.faces.new(corners)
-    if kind != "plane":  # lift the mesh so the origin sits at the bottom, not the middle
+    if kind in PRIMITIVES and kind != "plane":  # lift the mesh so the origin sits at the bottom, not the middle
         bmesh.ops.translate(bm, vec=(0.0, 0.0, half), verts=bm.verts)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -115,6 +165,19 @@ def _top_and_size(obj):
     corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
     size = [max(c[i] for c in corners) - min(c[i] for c in corners) for i in range(3)]
     return max(c.z for c in corners), size
+
+
+def _apply_color(obj, rgb) -> None:
+    """Give a mesh object one material with this colour (Solid view and Material/Rendered view)."""
+    rgba = (rgb[0], rgb[1], rgb[2], 1.0)
+    material = bpy.data.materials.get("Orvyn_" + obj.name) or bpy.data.materials.new("Orvyn_" + obj.name)
+    material.diffuse_color = rgba  # colour in Solid view
+    try:
+        _set_base_color(material, rgba)
+    except Exception:  # the Solid view colour is already set; do not fail the whole command
+        pass
+    obj.data.materials.clear()
+    obj.data.materials.append(material)
 
 
 def _set_base_color(material, rgba) -> None:
@@ -136,12 +199,18 @@ def ping():
 
 
 def add_object(kind, name, x=0, y=0, z=0, size=1.0):
-    """Add a primitive. If the name already exists the object is replaced, never duplicated."""
+    """Add a primitive or a preset. If the name already exists the object is replaced, never duplicated.
+
+    For primitives size is in metres. For presets size is a scale: 1 = normal real-life size.
+    """
     kind = str(kind or "").strip().lower()
-    if kind not in PRIMITIVES:
-        raise CommandError(f"Unknown kind '{kind}'. Allowed kinds: {', '.join(PRIMITIVES)}.")
+    if kind not in KINDS:
+        raise CommandError(f"Unknown kind '{kind}'. Allowed kinds: {', '.join(KINDS)}.")
     name = _name(name)
-    size = _number(size, "size", 0.01, 100.0)
+    if kind in PRESETS:
+        size = _number(size, "size", 0.1, 10.0)
+    else:
+        size = _number(size, "size", 0.01, 100.0)
     location = (_coord(x, "x"), _coord(y, "y"), _coord(z, "z"))
 
     mesh = _build_mesh(kind, size, name)
@@ -160,7 +229,12 @@ def add_object(kind, name, x=0, y=0, z=0, size=1.0):
         action = "Added"
     obj.location = location
     obj["orvyn_kind"] = kind
-    return f"{action} {kind} '{obj.name}' (size {size:g} m) standing at ({location[0]:g}, {location[1]:g}, {location[2]:g})."
+    if kind in PRESETS:
+        _apply_color(obj, PRESETS[kind]["color"])
+    bpy.context.view_layer.update()  # so the top height below is up to date
+    top, dims = _top_and_size(obj)
+    return (f"{action} {kind} '{obj.name}' standing at ({location[0]:g}, {location[1]:g}, {location[2]:g}), "
+            f"size {dims[0]:.2f} x {dims[1]:.2f} x {dims[2]:.2f} m, top at z={top:.2f}.")
 
 
 def list_objects():
@@ -183,16 +257,9 @@ def set_color(name, r, g, b):
     obj = _find(name)
     if obj.type != "MESH":
         raise CommandError(f"'{obj.name}' is a {obj.type.lower()} and cannot be coloured.")
-    rgba = (_number(r, "r", 0, 1), _number(g, "g", 0, 1), _number(b, "b", 0, 1), 1.0)
-    material = bpy.data.materials.get("Orvyn_" + obj.name) or bpy.data.materials.new("Orvyn_" + obj.name)
-    material.diffuse_color = rgba  # colour in Solid view
-    try:
-        _set_base_color(material, rgba)
-    except Exception:  # the Solid view colour is already set; do not fail the whole command
-        pass
-    obj.data.materials.clear()
-    obj.data.materials.append(material)
-    return f"'{obj.name}' is now coloured ({rgba[0]:g}, {rgba[1]:g}, {rgba[2]:g})."
+    rgb = (_number(r, "r", 0, 1), _number(g, "g", 0, 1), _number(b, "b", 0, 1))
+    _apply_color(obj, rgb)
+    return f"'{obj.name}' is now coloured ({rgb[0]:g}, {rgb[1]:g}, {rgb[2]:g})."
 
 
 def move_object(name, x, y, z):
