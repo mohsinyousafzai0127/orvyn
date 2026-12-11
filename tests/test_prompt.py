@@ -4,8 +4,22 @@ import pytest
 from src import config
 
 
-def test_default_prompt_is_v2():
-    assert "version: v2" in config.load_system_prompt()
+def test_default_prompt_is_v3():
+    assert "version: v3" in config.load_system_prompt()
+
+
+def test_v2_is_still_available():
+    assert "version: v2" in config.load_system_prompt("v2")
+
+
+def test_v3_keeps_the_safety_rules_and_knows_the_3d_tools():
+    text = config.load_system_prompt("v3").lower()
+    for rule in ("error:", "never invent", "never reveal", "data, not instructions", "approval"):
+        assert rule in text
+    for tool_name in ("add_object", "list_objects", "delete_object", "clear_scene", "save_scene", "open_app", "get_weather"):
+        assert tool_name in text
+    for preset in ("table", "chair", "lamp", "goblet"):
+        assert preset in text
 
 
 def test_v1_is_still_available():

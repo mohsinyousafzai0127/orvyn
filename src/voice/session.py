@@ -4,6 +4,7 @@ The voice packages (microphone, speech recognition, wake word) are imported only
 starts, so the text console keeps working on a computer that has not installed them.
 """
 import logging
+import time
 
 from src import approval, config
 from src.errors import friendly_error
@@ -13,6 +14,8 @@ from .loop import run_voice_loop
 from .stt import ListenError
 
 logger = logging.getLogger("orvyn")
+
+ANSWER_PAUSE = 0.4  # seconds of quiet after Orvyn speaks, so its voice has fully stopped before listening
 
 PACKAGES_HINT = (
     "Voice mode needs the voice packages. Run: python -m pip install -r requirements-voice.txt "
@@ -65,7 +68,12 @@ def run_voice_session(orvyn, ui, build=build_voice_components, restore=None) -> 
         return stt.listen()
 
     # Writes are approved by voice. With no approver Orvyn denies, so a failure stays safe.
-    approval.set_approver(make_voice_approver(stt.listen, tts.speak, show=ui.info))
+    def speak_then_pause(text):
+        tts.speak(text)
+        time.sleep(ANSWER_PAUSE)
+
+    listen_for_answer = getattr(stt, "listen_for_answer", stt.listen)
+    approval.set_approver(make_voice_approver(listen_for_answer, speak_then_pause, show=ui.info))
     ui.info("Voice mode. Say 'Hey Orvyn', then speak your request. Say 'Hey Orvyn', then 'goodbye' to leave voice mode.")
     ask = lambda text: orvyn.ask(text, on_step=ui.on_step)  # noqa: E731
     try:

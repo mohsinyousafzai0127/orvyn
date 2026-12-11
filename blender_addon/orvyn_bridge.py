@@ -16,6 +16,7 @@ the box" means z = the box's top (list_objects reports "top" for every object).
 """
 import json
 import math
+import os
 import queue
 import socket
 import threading
@@ -30,7 +31,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 2, 0),
+    "version": (1, 2, 1),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -309,6 +310,8 @@ def save_scene(path):
     path = str(path or "").strip()
     if not path.lower().endswith(".blend") or len(path) > 250:
         raise CommandError("Only .blend files can be saved.")
+    if not os.path.isdir(os.path.dirname(path)):
+        raise CommandError(f"The folder for {path} does not exist.")
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, check_existing=False)
     return f"Saved the scene to {path}."
 

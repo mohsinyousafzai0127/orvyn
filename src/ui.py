@@ -60,7 +60,7 @@ class ConsoleUI:
     def banner(self, model: str, prompt_version: str, tools) -> None:
         body = Text()
         body.append("Orvyn", style="bold cyan")
-        body.append("  AI assistant for Windows\n", style="cyan")
+        body.append("  AI agent for 3D modelling in Blender\n", style="cyan")
         body.append(f"Model: {model}   Prompt: {prompt_version}   Tools: {len(tools)}\n", style="dim")
         body.append("Type a request, or /help for commands.", style="dim")
         self.console.print(Panel(body, border_style="cyan"))
