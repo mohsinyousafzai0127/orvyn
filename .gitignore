@@ -10,3 +10,6 @@ workspace/
 
 # Scenes saved by Orvyn's save_scene tool
 scenes/
+
+# Models exported by Orvyn's export_model tool
+exports/

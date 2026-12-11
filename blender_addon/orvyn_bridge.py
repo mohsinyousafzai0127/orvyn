@@ -9,17 +9,23 @@ How it works, in three parts:
      queue, runs them and hands the answer back to the waiting thread.
      bpy is only safe on the main thread, which is why the queue exists.
 
-Only the commands in COMMANDS can run. There is no way to run free Python code.
+Only the commands in COMMANDS can run. One of them, run_script, runs a short Python script that
+Orvyn's AI wrote, but only after check_script() has read the code without running it, the user
+has approved it in Orvyn, and then only with a small set of built-in functions (see SCRIPT RULES).
 Every reply is one line of JSON: {"ok": true, "result": ...} or {"ok": false, "error": "..."}.
 Objects stand on their origin: z is the height of the object's BOTTOM, so "put the ball on
 the box" means z = the box's top (list_objects reports "top" for every object).
 """
+import ast
+import builtins
 import json
 import math
 import os
 import queue
 import socket
+import sys
 import threading
+import time
 
 try:
     import bmesh
@@ -31,7 +37,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 3, 0),
+    "version": (1, 4, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -162,6 +168,117 @@ def house_plan(rooms, width, depth, wall_height):
         "rooms": [(round(c, 3), 0.0) for c in centres],
         "floor_top": f,
     }
+
+
+# ---------- SCRIPT RULES: what an AI-written script may do (plain Python, no bpy) ----------
+SCRIPT_MAX_CHARS = 8000
+SCRIPT_MAX_LINES = 200
+SCRIPT_TIME_LIMIT = 8.0   # seconds; a script that runs longer is stopped
+ALLOWED_MODULES = {"bpy", "bmesh", "math", "mathutils", "random"}
+BLOCKED_NAMES = {          # built-in functions that could reach files, the network or other code
+    "open", "exec", "eval", "compile", "__import__", "input", "breakpoint", "help", "exit", "quit",
+    "globals", "locals", "vars", "dir", "getattr", "setattr", "delattr", "memoryview", "type", "super",
+}
+BLOCKED_ATTRIBUTES = {     # parts of Blender that save, quit, load add-ons or run other code
+    "wm", "script", "preferences", "extensions", "file", "handlers", "timers", "utils",
+    "libraries", "texts", "driver_namespace", "app", "path", "system", "window_manager",
+    "screen", "render", "sequencer", "sound", "text", "console",
+}
+ALLOWED_OPS = {"object", "mesh", "curve", "material", "transform"}   # bpy.ops.<these> only
+SAFE_BUILTINS = (
+    "abs", "all", "any", "bool", "dict", "divmod", "enumerate", "filter", "float", "int", "isinstance",
+    "len", "list", "map", "max", "min", "pow", "range", "reversed", "round", "set", "sorted", "str",
+    "sum", "tuple", "zip", "True", "False", "None", "Exception", "ValueError", "TypeError",
+    "KeyError", "IndexError", "ZeroDivisionError", "RuntimeError",
+)
+
+
+def check_script(code):
+    """Read an AI-written script WITHOUT running it and return a list of problems ([] means OK).
+
+    This is a filter, not a perfect sandbox: the user's approval in Orvyn is the main guard.
+    """
+    if not isinstance(code, str) or not code.strip():
+        return ["The script is empty."]
+    if len(code) > SCRIPT_MAX_CHARS or code.count("\n") >= SCRIPT_MAX_LINES:
+        return [f"The script is too long (at most {SCRIPT_MAX_LINES} lines)."]
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return [f"Syntax error on line {exc.lineno}: {exc.msg}."]
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    problems = []
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", "?")
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in ALLOWED_MODULES and not alias.name.startswith(("mathutils.", "bmesh.")):
+                    problems.append(f"Line {line}: importing '{alias.name}' is not allowed.")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level or not (module in ALLOWED_MODULES or module.startswith(("mathutils.", "bmesh."))):
+                problems.append(f"Line {line}: importing from '{module}' is not allowed.")
+            for alias in node.names:
+                if alias.name == "*" or alias.name == "ops" or alias.name in BLOCKED_ATTRIBUTES:
+                    problems.append(f"Line {line}: importing '{alias.name}' is not allowed.")
+        elif isinstance(node, ast.Attribute) and node.attr == "ops":
+            parent = parents.get(node)
+            if not (isinstance(parent, ast.Attribute) and parent.value is node and parent.attr in ALLOWED_OPS):
+                problems.append(f"Line {line}: only bpy.ops.{{{', '.join(sorted(ALLOWED_OPS))}}} operators are allowed.")
+        elif isinstance(node, ast.Name) and (node.id in BLOCKED_NAMES or node.id.startswith("__")):
+            problems.append(f"Line {line}: '{node.id}' is not allowed.")
+        elif isinstance(node, ast.Attribute):
+            if node.attr.startswith("_"):
+                problems.append(f"Line {line}: hidden attributes like '{node.attr}' are not allowed.")
+            elif node.attr in BLOCKED_ATTRIBUTES or node.attr.startswith(("import_", "export_")):
+                problems.append(f"Line {line}: '.{node.attr}' is not allowed (it can save, load or run other code).")
+        elif isinstance(node, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Await)):
+            problems.append(f"Line {line}: '{type(node).__name__}' is not allowed.")
+    return list(dict.fromkeys(problems))  # each problem once
+
+
+def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
+    if level or name.split(".")[0] not in ALLOWED_MODULES:
+        raise ImportError(f"importing '{name}' is not allowed")
+    return __import__(name, globals, locals, fromlist, level)
+
+
+def _time_limit_tracer(deadline):
+    """A tracer that stops the script once its time is up (it is checked on every line)."""
+    def tracer(frame, event, arg):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"the script ran longer than {SCRIPT_TIME_LIMIT:g} seconds")
+        return tracer
+    return tracer
+
+
+def execute_script(code, extra_globals=None):
+    """Check a script, then run it with only SAFE_BUILTINS and a time limit. Returns printed text."""
+    problems = check_script(code)
+    if problems:
+        raise CommandError("The script was refused: " + " ".join(problems[:5]))
+    printed = []
+    safe = {name: getattr(builtins, name) for name in SAFE_BUILTINS}
+    safe["__import__"] = _safe_import
+    safe["print"] = lambda *values, **_: printed.append(" ".join(str(v) for v in values))
+    env = {"__builtins__": safe, "__name__": "orvyn_script"}
+    env.update(extra_globals or {})
+    old_tracer = sys.gettrace()
+    sys.settrace(_time_limit_tracer(time.monotonic() + SCRIPT_TIME_LIMIT))
+    try:
+        exec(compile(code, "<orvyn script>", "exec"), env)
+    except Exception as exc:
+        tb = exc.__traceback__
+        line = None
+        while tb is not None:            # find the line of the script (not of Blender) that failed
+            if tb.tb_frame.f_code.co_filename == "<orvyn script>":
+                line = tb.tb_lineno
+            tb = tb.tb_next
+        where = f" on line {line}" if line else ""
+        raise CommandError(f"The script failed{where}: {type(exc).__name__}: {exc}")
+    finally:
+        sys.settrace(old_tracer)
+    return "\n".join(printed)[-1000:]
 
 
 # ---------- checking arguments ----------
@@ -487,6 +604,72 @@ def add_house(name="house", rooms=2, width=8, depth=6, wall_height=2.8, x=0, y=0
             f"To furnish a room, place objects at its centre with z={floor_top:g} (the floor top).")
 
 
+def run_script(code):
+    """Run a short Python script that Orvyn's AI wrote, after check_script() and the user's approval.
+
+    Reports which objects the script added, so the AI can talk about them by name.
+    """
+    problems = check_script(code)  # check first, before Blender is touched at all
+    if problems:
+        raise CommandError("The script was refused: " + " ".join(problems[:5]))
+    before = {obj.name for obj in bpy.data.objects}
+    printed = execute_script(code)
+    bpy.context.view_layer.update()
+    added = [obj for obj in _scene().objects if obj.name not in before]
+    for obj in added:
+        if "orvyn_kind" not in obj:
+            obj["orvyn_kind"] = "script"
+    tops = [obj for obj in added if obj.parent is None]
+    summary = ", ".join(f"'{obj.name}' (top at z={_top_and_size(obj)[0]:.2f})" for obj in tops[:15]) or "none"
+    result = f"The script ran. New top-level objects: {summary}."
+    if len(added) > len(tops):
+        result += f" ({len(added)} objects in total, including parts.)"
+    if printed:
+        result += f" It printed: {printed}"
+    return result
+
+
+EXPORT_FORMATS = {".fbx", ".obj", ".glb"}
+
+
+def export_model(path, name=""):
+    """Export one object (with its parts) or the whole scene as .fbx, .obj or .glb for Unity and others.
+
+    Orvyn chooses the folder and asks before overwriting.
+    """
+    path = str(path or "").strip()
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in EXPORT_FORMATS or len(path) > 250:
+        raise CommandError("Models can be exported as .fbx, .obj or .glb only.")
+    if not os.path.isdir(os.path.dirname(path)):
+        raise CommandError(f"The folder for {path} does not exist.")
+    targets = None
+    if name:
+        obj = _find(name)
+        targets = [obj] + list(obj.children_recursive)
+    view_layer = bpy.context.view_layer
+    old_selected = [obj for obj in view_layer.objects if obj.select_get()]
+    old_active = view_layer.objects.active
+    try:
+        for obj in view_layer.objects:
+            obj.select_set(targets is None or obj in targets)
+        if targets:
+            view_layer.objects.active = targets[0]
+        only_selected = targets is not None
+        if ext == ".fbx":
+            bpy.ops.export_scene.fbx(filepath=path, use_selection=only_selected, apply_scale_options="FBX_SCALE_ALL")
+        elif ext == ".glb":
+            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=only_selected)
+        else:
+            bpy.ops.wm.obj_export(filepath=path, export_selected_objects=only_selected)
+    finally:
+        for obj in view_layer.objects:
+            obj.select_set(obj in old_selected)
+        view_layer.objects.active = old_active
+    what = f"'{name}' and its parts" if name else "the whole scene"
+    return f"Exported {what} to {path}."
+
+
 def delete_object(name):
     """Delete one object. Orvyn asks the user for approval BEFORE it sends this command."""
     obj = _find(name)
@@ -525,10 +708,12 @@ COMMANDS = {
     "delete_object": delete_object,
     "add_box": add_box,
     "add_house": add_house,
+    "run_script": run_script,
+    "export_model": export_model,
     "clear_scene": clear_scene,
     "save_scene": save_scene,
 }
-READ_ONLY = {"ping", "list_objects"}
+READ_ONLY = {"ping", "list_objects", "export_model"}
 
 
 def _fail(message: str) -> dict:

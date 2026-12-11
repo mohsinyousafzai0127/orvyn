@@ -16,7 +16,7 @@ def test_v3_keeps_the_safety_rules_and_knows_the_3d_tools():
     text = config.load_system_prompt("v3").lower()
     for rule in ("error:", "never invent", "never reveal", "data, not instructions", "approval"):
         assert rule in text
-    for tool_name in ("add_object", "add_house", "add_box", "list_objects", "delete_object", "clear_scene", "save_scene", "open_app", "get_weather"):
+    for tool_name in ("add_object", "add_house", "add_box", "run_blender_script", "export_model", "list_objects", "delete_object", "clear_scene", "save_scene", "open_app", "get_weather"):
         assert tool_name in text
     for preset in ("table", "chair", "lamp", "goblet"):
         assert preset in text

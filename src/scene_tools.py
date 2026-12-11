@@ -1,15 +1,20 @@
 """3D scene tools: the actions Orvyn can do in Blender (later also Unity).
 
 Every tool sends ONE allowlisted command through the socket client (src/blender/client.py).
-The model chooses the tool and its arguments; it can never send code.
+The model chooses the tool and its arguments. The one exception is run_blender_script: the model
+may write a short Python script, which is checked here AND in Blender, shown to the user, and only
+runs if the user approves it.
 Like the other tools, these never raise: on failure they return text starting with 'ERROR:'.
-Destructive tools (delete_object, clear_scene, and save_scene when the file exists) ask the user
-first through src/approval.py, exactly like write_file. No approver means no.
+Destructive tools (delete_object, clear_scene, run_blender_script, and save_scene or export_model
+when the file exists) ask the user first through src/approval.py, exactly like write_file.
+No approver means no.
 
 Directions, in metres: x = right (negative x = left), y = away from the viewer (back), z = up.
 Objects stand on their bottom: z is the height of the object's BOTTOM, so to put something on
 a table, use the table's 'top' from list_objects as z.
 """
+import importlib.util
+import os
 import re
 
 from langchain_core.tools import tool
@@ -19,6 +24,9 @@ from src.blender.client import get_client
 from src.config import ROOT_DIR
 
 SCENES_DIR = ROOT_DIR / "scenes"   # save_scene can only write .blend files in this folder
+EXPORTS_DIR = ROOT_DIR / "exports"  # export_model can only write .fbx/.obj/.glb files in this folder
+EXPORT_FORMATS = ("fbx", "obj", "glb")
+ADDON_FILE = ROOT_DIR / "blender_addon" / "orvyn_bridge.py"
 SCENE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$")
 RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 
@@ -75,21 +83,42 @@ def scene_object_names():
     return [obj.get("name") for obj in objects]
 
 
-def resolve_scene_path(filename: str):
-    """Return the full path of a .blend file inside SCENES_DIR, or raise ValueError with a reason."""
+def resolve_scene_path(filename: str, folder=None, extension: str = "blend"):
+    """Return the full path of a file inside the scenes folder (or another folder), or raise
+    ValueError with a reason. Only simple names are allowed, so the file can never escape the folder."""
     name = (filename or "").strip()
-    if name.lower().endswith(".blend"):
-        name = name[:-6].strip()
+    if name.lower().endswith("." + extension):
+        name = name[:-len(extension) - 1].strip()
     if not SCENE_NAME_PATTERN.match(name):
         raise ValueError("Use a simple file name with letters, numbers, spaces, - or _ (no folders), "
                          "for example 'dining_room'.")
     if name.upper() in RESERVED_NAMES:
         raise ValueError("That file name is reserved by Windows.")
-    root = SCENES_DIR.resolve()
-    path = (root / f"{name}.blend").resolve()
+    root = (folder or SCENES_DIR).resolve()
+    path = (root / f"{name}.{extension}").resolve()
     if path.parent != root:
-        raise ValueError("Scenes can only be saved in the scenes folder.")
+        raise ValueError(f"Files can only be saved in the {root.name} folder.")
     return path
+
+
+_script_checker = None
+
+
+def check_script(code: str):
+    """Use the SAME check_script() as the Blender add-on, so a script that Blender would refuse is
+    refused before the user is even asked. Returns a list of problems ([] means OK)."""
+    global _script_checker
+    if _script_checker is None:
+        spec = importlib.util.spec_from_file_location("orvyn_bridge_rules", ADDON_FILE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)  # safe: without Blender the add-on only defines functions
+        _script_checker = module.check_script
+    return _script_checker(code)
+
+
+def scripts_enabled() -> bool:
+    """Scripts can be switched off with ORVYN_ALLOW_SCRIPTS=0 (for example for a strict demo)."""
+    return os.getenv("ORVYN_ALLOW_SCRIPTS", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def describe_objects(objects) -> str:
@@ -230,5 +259,63 @@ def save_scene(filename: str) -> str:
     return result if result.startswith("ERROR:") else f"Saved the scene to scenes/{path.name}."
 
 
+@tool
+def run_blender_script(code: str, purpose: str) -> str:
+    """Write and run a short Blender Python script, ONLY for things the other tools cannot make
+    (for example a car, a tree, a robot or a spiral staircase). purpose: a few words such as
+    'a low-poly red car'. Rules for the code: only import bpy, bmesh, math, mathutils or random; build
+    with bpy.ops.mesh.primitive_*_add(...) or bpy.data/bmesh; put all parts under one empty or join them
+    and give the model a short lowercase name; its bottom at z=0 unless told otherwise; at most 80 lines.
+    Not allowed: files, other modules, bpy.ops other than object/mesh/curve/material/transform, names
+    starting with _ . The user must approve every script. If it fails, read the error, fix the script
+    and try once more."""
+    if not scripts_enabled():
+        return "ERROR: Running scripts is switched off (ORVYN_ALLOW_SCRIPTS=0). Use the other 3D tools."
+    try:
+        problems = check_script(code)
+    except Exception as exc:  # the add-on file is missing or broken
+        return f"ERROR: Could not check the script ({type(exc).__name__})."
+    if problems:
+        return "ERROR: The script was refused before running: " + " ".join(problems[:5])
+    lines = code.strip().count("\n") + 1
+    question = (f"Orvyn wants to RUN a {lines}-line Blender Python script to make: {purpose.strip() or 'a model'}.\n"
+                f"```python\n{code.strip()}\n```")
+    if not approval.request_approval(question):
+        return "ERROR: The user did not approve the script, so nothing was run."
+    return run_command("run_script", code=code)
+
+
+@tool
+def export_model(filename: str, name: str = "", format: str = "fbx") -> str:
+    """Export a model as a file for Unity or other 3D programs, into the Orvyn exports folder.
+    filename: a simple name such as 'car'. name: the object or group to export (for example 'house');
+    leave it empty to export the whole scene. format: fbx (best for Unity, the default), obj or glb.
+    Overwriting an existing file needs the user's approval."""
+    fmt = (format or "fbx").strip().lower().lstrip(".")
+    if fmt not in EXPORT_FORMATS:
+        return f"ERROR: Unknown format '{format}'. Use one of: {', '.join(EXPORT_FORMATS)}."
+    try:
+        path = resolve_scene_path(filename, folder=EXPORTS_DIR, extension=fmt)
+    except ValueError as exc:
+        return f"ERROR: {exc}"
+    if name:
+        names = scene_object_names()
+        if isinstance(names, str):
+            return names
+        if name not in names:
+            return f"ERROR: There is no object called '{name}'. Objects in the scene: {', '.join(names) or 'none'}."
+    if path.exists() and not approval.request_approval(f"Orvyn wants to OVERWRITE exports/{path.name}."):
+        return "ERROR: The user did not approve overwriting the file, so nothing was exported."
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f"ERROR: Could not create the exports folder ({type(exc).__name__})."
+    result = run_command("export_model", path=str(path), name=name)
+    if result.startswith("ERROR:"):
+        return result
+    what = f"'{name}'" if name else "the whole scene"
+    return f"Exported {what} to exports/{path.name}. It can be dragged into a Unity project's Assets folder."
+
+
 SCENE_TOOLS = [add_object, add_box, add_house, list_objects, set_color, move_object, rotate_object, scale_object,
-               delete_object, clear_scene, save_scene]
+               delete_object, clear_scene, save_scene, run_blender_script, export_model]

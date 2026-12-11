@@ -79,7 +79,8 @@ def server():
 def test_only_allowlisted_commands_exist():
     assert set(bridge.COMMANDS) == {"ping", "add_object", "list_objects", "set_color", "move_object",
                                     "rotate_object", "scale_object", "delete_object", "clear_scene", "save_scene",
-                                    "add_box", "add_house"}
+                                    "add_box", "add_house",
+                                    "run_script", "export_model"}
 
 
 def test_unknown_command_is_refused():
