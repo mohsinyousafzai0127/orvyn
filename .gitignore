@@ -7,3 +7,6 @@ logs/
 
 # Orvyn user notes (never commit)
 workspace/
+
+# Scenes saved by Orvyn's save_scene tool
+scenes/

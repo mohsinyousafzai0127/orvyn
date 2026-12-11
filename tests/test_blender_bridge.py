@@ -78,7 +78,7 @@ def server():
 # ---------- the allowlist (no socket) ----------
 def test_only_allowlisted_commands_exist():
     assert set(bridge.COMMANDS) == {"ping", "add_object", "list_objects", "set_color", "move_object",
-                                    "rotate_object", "scale_object", "delete_object"}
+                                    "rotate_object", "scale_object", "delete_object", "clear_scene", "save_scene"}
 
 
 def test_unknown_command_is_refused():

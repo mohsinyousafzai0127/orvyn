@@ -3,14 +3,24 @@
 Every tool sends ONE allowlisted command through the socket client (src/blender/client.py).
 The model chooses the tool and its arguments; it can never send code.
 Like the other tools, these never raise: on failure they return text starting with 'ERROR:'.
+Destructive tools (delete_object, clear_scene, and save_scene when the file exists) ask the user
+first through src/approval.py, exactly like write_file. No approver means no.
 
 Directions, in metres: x = right (negative x = left), y = away from the viewer (back), z = up.
 Objects stand on their bottom: z is the height of the object's BOTTOM, so to put something on
 a table, use the table's 'top' from list_objects as z.
 """
+import re
+
 from langchain_core.tools import tool
 
+from src import approval
 from src.blender.client import get_client
+from src.config import ROOT_DIR
+
+SCENES_DIR = ROOT_DIR / "scenes"   # save_scene can only write .blend files in this folder
+SCENE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$")
+RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
 
 # Colour names are turned into red, green and blue values from 0 to 1 HERE, in Orvyn,
 # so every 3D app (Blender now, Unity later) receives exactly the same numbers.
@@ -47,6 +57,31 @@ def run_command(command: str, **args) -> str:
         return f"ERROR: {reply.get('error', 'The 3D app could not do that.')}"
     result = reply.get("result")
     return result if isinstance(result, str) else str(result)
+
+
+def scene_object_names():
+    """Names of the objects in the scene, or an 'ERROR: ...' text if the 3D app cannot be reached."""
+    reply = get_client().send("list_objects")
+    if not reply.get("ok"):
+        return f"ERROR: {reply.get('error', 'Could not list the objects.')}"
+    return [obj.get("name") for obj in reply.get("result") or []]
+
+
+def resolve_scene_path(filename: str):
+    """Return the full path of a .blend file inside SCENES_DIR, or raise ValueError with a reason."""
+    name = (filename or "").strip()
+    if name.lower().endswith(".blend"):
+        name = name[:-6].strip()
+    if not SCENE_NAME_PATTERN.match(name):
+        raise ValueError("Use a simple file name with letters, numbers, spaces, - or _ (no folders), "
+                         "for example 'dining_room'.")
+    if name.upper() in RESERVED_NAMES:
+        raise ValueError("That file name is reserved by Windows.")
+    root = SCENES_DIR.resolve()
+    path = (root / f"{name}.blend").resolve()
+    if path.parent != root:
+        raise ValueError("Scenes can only be saved in the scenes folder.")
+    return path
 
 
 def describe_objects(objects) -> str:
@@ -110,4 +145,50 @@ def scale_object(name: str, factor: float) -> str:
     return run_command("scale_object", name=name, factor=factor)
 
 
-SCENE_TOOLS = [add_object, list_objects, set_color, move_object, rotate_object, scale_object]
+@tool
+def delete_object(name: str) -> str:
+    """Delete one object from the scene. The user must approve every delete."""
+    names = scene_object_names()
+    if isinstance(names, str):
+        return names
+    if name not in names:
+        return f"ERROR: There is no object called '{name}'. Objects in the scene: {', '.join(names) or 'none'}."
+    if not approval.request_approval(f"Orvyn wants to DELETE the object '{name}' from the Blender scene."):
+        return "ERROR: The user did not approve the delete, so nothing was deleted."
+    return run_command("delete_object", name=name)
+
+
+@tool
+def clear_scene() -> str:
+    """Delete ALL objects from the scene (cameras and lights stay). The user must approve."""
+    names = scene_object_names()
+    if isinstance(names, str):
+        return names
+    if not names:
+        return "The scene is already empty."
+    listed = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    if not approval.request_approval(f"Orvyn wants to DELETE ALL {len(names)} objects from the Blender scene: {listed}."):
+        return "ERROR: The user did not approve clearing the scene, so nothing was deleted."
+    return run_command("clear_scene")
+
+
+@tool
+def save_scene(filename: str) -> str:
+    """Save the scene as a .blend file in the Orvyn scenes folder, for example 'dining_room'.
+    Overwriting an existing file needs the user's approval."""
+    try:
+        path = resolve_scene_path(filename)
+    except ValueError as exc:
+        return f"ERROR: {exc}"
+    if path.exists() and not approval.request_approval(f"Orvyn wants to OVERWRITE scenes/{path.name}."):
+        return "ERROR: The user did not approve overwriting the file, so nothing was saved."
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f"ERROR: Could not create the scenes folder ({type(exc).__name__})."
+    result = run_command("save_scene", path=str(path))
+    return result if result.startswith("ERROR:") else f"Saved the scene to scenes/{path.name}."
+
+
+SCENE_TOOLS = [add_object, list_objects, set_color, move_object, rotate_object, scale_object,
+               delete_object, clear_scene, save_scene]

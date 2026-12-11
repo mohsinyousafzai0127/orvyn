@@ -30,7 +30,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 1, 0),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -296,6 +296,23 @@ def delete_object(name):
     return f"Deleted '{deleted}'."
 
 
+def clear_scene():
+    """Delete every mesh object; cameras and lights stay. Orvyn asks the user for approval first."""
+    meshes = [obj for obj in _scene().objects if obj.type == "MESH"]
+    for obj in meshes:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    return f"Deleted {len(meshes)} objects. Cameras and lights were kept."
+
+
+def save_scene(path):
+    """Save a copy of the scene as a .blend file. Orvyn chooses the folder and asks before overwriting."""
+    path = str(path or "").strip()
+    if not path.lower().endswith(".blend") or len(path) > 250:
+        raise CommandError("Only .blend files can be saved.")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, check_existing=False)
+    return f"Saved the scene to {path}."
+
+
 COMMANDS = {
     "ping": ping,
     "add_object": add_object,
@@ -305,6 +322,8 @@ COMMANDS = {
     "rotate_object": rotate_object,
     "scale_object": scale_object,
     "delete_object": delete_object,
+    "clear_scene": clear_scene,
+    "save_scene": save_scene,
 }
 READ_ONLY = {"ping", "list_objects"}
 
