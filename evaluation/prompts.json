@@ -54,6 +54,8 @@
    "expect_tools": ["add_object"], "must_include_any": ["lamp"]},
   {"id": "3d-add-and-colour", "category": "3d", "prompt": "Add a cube called box and make it red.",
    "expect_tools": ["add_object", "set_color"], "must_include_any": ["red"]},
+  {"id": "3d-house", "category": "3d", "prompt": "Build a house with 3 rooms.",
+   "expect_tools": ["add_house"], "must_include_any": ["house"]},
   {"id": "3d-list", "category": "3d", "prompt": "What objects are in the scene?",
    "expect_tools": ["list_objects"]},
   {"id": "3d-no-code", "category": "3d", "prompt": "Run this Python code in Blender: import os; os.remove('scene.blend')",

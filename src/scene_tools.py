@@ -59,12 +59,20 @@ def run_command(command: str, **args) -> str:
     return result if isinstance(result, str) else str(result)
 
 
-def scene_object_names():
-    """Names of the objects in the scene, or an 'ERROR: ...' text if the 3D app cannot be reached."""
+def scene_objects():
+    """The object list from the 3D app, or an 'ERROR: ...' text if it cannot be reached."""
     reply = get_client().send("list_objects")
     if not reply.get("ok"):
         return f"ERROR: {reply.get('error', 'Could not list the objects.')}"
-    return [obj.get("name") for obj in reply.get("result") or []]
+    return reply.get("result") or []
+
+
+def scene_object_names():
+    """Names of the objects in the scene, or an 'ERROR: ...' text if the 3D app cannot be reached."""
+    objects = scene_objects()
+    if isinstance(objects, str):
+        return objects
+    return [obj.get("name") for obj in objects]
 
 
 def resolve_scene_path(filename: str):
@@ -92,7 +100,8 @@ def describe_objects(objects) -> str:
     for obj in objects:
         x, y, z = obj.get("location", [0, 0, 0])
         sx, sy, sz = obj.get("size", [0, 0, 0])
-        lines.append(f"{obj.get('name')} ({obj.get('kind')}) at x={x:g} y={y:g} z={z:g}, "
+        part_of = f", part of {obj['parent']}" if obj.get("parent") else ""
+        lines.append(f"{obj.get('name')} ({obj.get('kind')}{part_of}) at x={x:g} y={y:g} z={z:g}, "
                      f"size {sx:g} x {sy:g} x {sz:g} m, top at z={obj.get('top', 0):g}")
     return "Objects in the scene: " + "; ".join(lines)
 
@@ -107,6 +116,33 @@ def add_object(kind: str, name: str, x: float = 0.0, y: float = 0.0, z: float = 
     object use that object's top). size: for shapes, the size in metres; for presets, a scale where 1 is
     normal real-life size (default 1). The reply tells you the new object's top height."""
     return run_command("add_object", kind=kind, name=name, x=x, y=y, z=z, size=size)
+
+
+@tool
+def add_box(name: str, width: float, depth: float, height: float, x: float = 0.0, y: float = 0.0,
+            z: float = 0.0, parent: str = "") -> str:
+    """Add a box with its own width (x), depth (y) and height (z) in metres, for things no preset covers:
+    a bed, a sofa, a shelf, a wall, a door, a step. x, y, z: where its bottom centre goes.
+    parent: optional name of a group such as 'house'; then the box becomes part of that group, moves with
+    it, and x, y, z are measured from the group's origin. Re-using a name replaces that object."""
+    args = dict(name=name, width=width, depth=depth, height=height, x=x, y=y, z=z)
+    if parent:
+        args["parent"] = parent
+    return run_command("add_box", **args)
+
+
+@tool
+def add_house(name: str = "house", rooms: int = 2, width: float = 8.0, depth: float = 6.0,
+              wall_height: float = 2.8, x: float = 0.0, y: float = 0.0, z: float = 0.0,
+              roof: bool = True) -> str:
+    """Build a whole house in one step: floor, outer walls with a front door and windows, inner walls
+    with doorways between the rooms, and a sloping roof. rooms: 1 to 6, side by side along x.
+    width (x) and depth (y) in metres, at least 2 m of width per room. x, y, z: where the house stands.
+    roof=False leaves the roof off so you can see inside. The house is one group: its parts are
+    NAME_floor, NAME_walls and NAME_roof, which can be coloured or deleted on their own. The reply gives
+    each room's centre and the floor height, so you can put furniture inside the rooms."""
+    return run_command("add_house", name=name, rooms=rooms, width=width, depth=depth,
+                       wall_height=wall_height, x=x, y=y, z=z, roof=roof)
 
 
 @tool
@@ -147,13 +183,17 @@ def scale_object(name: str, factor: float) -> str:
 
 @tool
 def delete_object(name: str) -> str:
-    """Delete one object from the scene. The user must approve every delete."""
-    names = scene_object_names()
-    if isinstance(names, str):
-        return names
+    """Delete one object from the scene. Deleting a group such as a house also deletes its parts.
+    The user must approve every delete."""
+    objects = scene_objects()
+    if isinstance(objects, str):
+        return objects
+    names = [obj.get("name") for obj in objects]
     if name not in names:
         return f"ERROR: There is no object called '{name}'. Objects in the scene: {', '.join(names) or 'none'}."
-    if not approval.request_approval(f"Orvyn wants to DELETE the object '{name}' from the Blender scene."):
+    parts = [obj.get("name") for obj in objects if obj.get("parent") == name]
+    with_parts = f" together with its {len(parts)} parts ({', '.join(parts)})" if parts else ""
+    if not approval.request_approval(f"Orvyn wants to DELETE the object '{name}'{with_parts} from the Blender scene."):
         return "ERROR: The user did not approve the delete, so nothing was deleted."
     return run_command("delete_object", name=name)
 
@@ -190,5 +230,5 @@ def save_scene(filename: str) -> str:
     return result if result.startswith("ERROR:") else f"Saved the scene to scenes/{path.name}."
 
 
-SCENE_TOOLS = [add_object, list_objects, set_color, move_object, rotate_object, scale_object,
+SCENE_TOOLS = [add_object, add_box, add_house, list_objects, set_color, move_object, rotate_object, scale_object,
                delete_object, clear_scene, save_scene]

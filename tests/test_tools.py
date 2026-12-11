@@ -112,7 +112,7 @@ def test_only_allowlisted_tools_are_exposed():
     assert {t.name for t in tools.TOOLS} == {
         "open_app", "get_weather", "list_files", "read_file", "write_file",
         "add_object", "list_objects", "set_color", "move_object", "rotate_object", "scale_object",
-        "delete_object", "clear_scene", "save_scene",
+        "delete_object", "clear_scene", "save_scene", "add_box", "add_house",
     }
 
 

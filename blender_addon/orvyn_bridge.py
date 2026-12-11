@@ -31,7 +31,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 2, 1),
+    "version": (1, 3, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -86,6 +86,82 @@ def preset_height(kind: str) -> float:
 
 class CommandError(Exception):
     """A request that cannot be done. The message is sent back to Orvyn."""
+
+
+# ---------- houses: the plan is plain Python (testable without Blender) ----------
+WALL_THICKNESS = 0.2
+FLOOR_THICKNESS = 0.1
+DOOR = {"width": 1.0, "bottom": 0.0, "top": 2.1}         # front door
+INNER_DOOR = {"width": 0.9, "bottom": 0.0, "top": 2.1}   # doors between rooms
+WINDOW = {"width": 1.2, "bottom": 0.9, "top": 2.1}
+ROOF_OVERHANG = 0.3
+HOUSE_COLORS = {"floor": WOOD, "walls": (0.9, 0.85, 0.75), "roof": (0.45, 0.12, 0.08)}
+
+
+def wall_pieces(length, height, openings):
+    """Split one straight wall into solid pieces around its openings (doors and windows).
+
+    openings: list of (centre, width, bottom, top), measured along the wall from its start.
+    Returns a list of (start, end, z_bottom, z_top) pieces: the wall between openings, and the
+    parts below a window and above a door or window.
+    """
+    pieces, cursor = [], 0.0
+    for centre, width, bottom, top in sorted(openings):
+        start, end = centre - width / 2, centre + width / 2
+        if start > cursor:
+            pieces.append((cursor, start, 0.0, height))
+        if bottom > 0:
+            pieces.append((start, end, 0.0, bottom))
+        if top < height:
+            pieces.append((start, end, top, height))
+        cursor = end
+    if cursor < length:
+        pieces.append((cursor, length, 0.0, height))
+    return pieces
+
+
+def _opening(centre, kind):
+    return (centre, kind["width"], kind["bottom"], kind["top"])
+
+
+def house_plan(rooms, width, depth, wall_height):
+    """Everything needed to build a house, as boxes (sx, sy, sz, x, y, z_bottom) around (0, 0, 0).
+
+    Rooms are side by side along x. Room 1 has the front door; the other rooms have a front window.
+    Every room has a back window, the end walls have a window, and inner walls have a door.
+    """
+    t, f, half_w, half_d = WALL_THICKNESS, FLOOR_THICKNESS, width / 2, depth / 2
+    room_w = width / rooms
+    centres = [-half_w + (i + 0.5) * room_w for i in range(rooms)]   # x of each room centre
+    walls = []
+
+    def along_x(y, openings):        # a wall from x=-half_w to x=+half_w at this y
+        for a, b, z0, z1 in wall_pieces(width, wall_height, openings):
+            walls.append((b - a, t, z1 - z0, -half_w + (a + b) / 2, y, f + z0))
+
+    def along_y(x, openings):        # a wall between the front and back walls at this x
+        inner = depth - 2 * t
+        for a, b, z0, z1 in wall_pieces(inner, wall_height, openings):
+            walls.append((t, b - a, z1 - z0, x, -half_d + t + (a + b) / 2, f + z0))
+
+    front = [_opening(centres[0] + half_w, DOOR)] + [_opening(c + half_w, WINDOW) for c in centres[1:]]
+    along_x(-half_d + t / 2, front)
+    along_x(half_d - t / 2, [_opening(c + half_w, WINDOW) for c in centres])
+    middle = (depth - 2 * t) / 2
+    along_y(-half_w + t / 2, [_opening(middle, WINDOW)])
+    along_y(half_w - t / 2, [_opening(middle, WINDOW)])
+    for i in range(1, rooms):
+        along_y(-half_w + i * room_w, [_opening(middle, INNER_DOOR)])
+
+    o = ROOF_OVERHANG
+    return {
+        "floor": [(width, depth, f, 0.0, 0.0, 0.0)],
+        "walls": walls,
+        "roof": {"x0": -half_w - o, "x1": half_w + o, "y0": -half_d - o, "y1": half_d + o,
+                 "z": f + wall_height, "ridge": round(depth * 0.25, 3)},
+        "rooms": [(round(c, 3), 0.0) for c in centres],
+        "floor_top": f,
+    }
 
 
 # ---------- checking arguments ----------
@@ -161,11 +237,69 @@ def _build_mesh(kind: str, size: float, name: str):
     return mesh
 
 
+def _world_corners(obj):
+    """Corners of the object's box in world space. A group (an empty) uses all of its parts."""
+    if obj.type == "MESH":
+        return [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+    corners = []
+    for child in obj.children_recursive:
+        if child.type == "MESH":
+            corners += [child.matrix_world @ Vector(corner) for corner in child.bound_box]
+    return corners or [obj.matrix_world.translation.copy()]
+
+
 def _top_and_size(obj):
     """World-space top height and size of an object (works after rotate and scale)."""
-    corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+    corners = _world_corners(obj)
     size = [max(c[i] for c in corners) - min(c[i] for c in corners) for i in range(3)]
     return max(c.z for c in corners), size
+
+
+def _remove_with_parts(obj) -> int:
+    """Delete an object and every part under it. Returns how many objects were deleted."""
+    doomed = list(obj.children_recursive) + [obj]
+    for item in doomed:
+        bpy.data.objects.remove(item, do_unlink=True)
+    return len(doomed)
+
+
+def _mesh_from_boxes(name, boxes):
+    """One mesh made of boxes (sx, sy, sz, x, y, z_bottom)."""
+    bm = bmesh.new()
+    for sx, sy, sz, x, y, z in boxes:
+        verts = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+        bmesh.ops.scale(bm, vec=(sx, sy, sz), verts=verts)
+        bmesh.ops.translate(bm, vec=(x, y, z + sz / 2), verts=verts)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
+
+
+def _mesh_from_roof(name, roof):
+    """A gable roof: a long triangular prism with its ridge along x."""
+    bm = bmesh.new()
+    y_mid, z, top = (roof["y0"] + roof["y1"]) / 2, roof["z"], roof["z"] + roof["ridge"]
+    ends = []
+    for x in (roof["x0"], roof["x1"]):
+        ends.append([bm.verts.new((x, roof["y0"], z)), bm.verts.new((x, roof["y1"], z)), bm.verts.new((x, y_mid, top))])
+    (a0, b0, c0), (a1, b1, c1) = ends
+    for face in ((a0, c0, b0), (a1, b1, c1), (a0, a1, c1, c0), (b0, c0, c1, b1), (a0, b0, b1, a1)):
+        bm.faces.new(face)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
+
+
+def _add_part(name, mesh, parent, rgb):
+    """Add a mesh as a part of a group: it moves, turns and scales with its parent."""
+    obj = bpy.data.objects.new(name, mesh)
+    _scene().collection.objects.link(obj)
+    obj.parent = parent
+    obj["orvyn_kind"] = "part"
+    _apply_color(obj, rgb)
+    return obj
 
 
 def _apply_color(obj, rgb) -> None:
@@ -246,9 +380,10 @@ def list_objects():
         objects.append({
             "name": obj.name,
             "kind": obj.get("orvyn_kind", obj.type.lower()),
-            "location": [round(v, 3) for v in obj.location],
+            "location": [round(v, 3) for v in obj.matrix_world.translation],  # world position
             "top": round(top, 3),
             "size": [round(v, 3) for v in size],
+            "parent": obj.parent.name if obj.parent else None,
         })
     return objects
 
@@ -256,10 +391,12 @@ def list_objects():
 def set_color(name, r, g, b):
     """Give an object one solid colour. r, g and b go from 0 to 1."""
     obj = _find(name)
-    if obj.type != "MESH":
-        raise CommandError(f"'{obj.name}' is a {obj.type.lower()} and cannot be coloured.")
     rgb = (_number(r, "r", 0, 1), _number(g, "g", 0, 1), _number(b, "b", 0, 1))
-    _apply_color(obj, rgb)
+    targets = [obj] if obj.type == "MESH" else [c for c in obj.children_recursive if c.type == "MESH"]
+    if not targets:
+        raise CommandError(f"'{obj.name}' is a {obj.type.lower()} and cannot be coloured.")
+    for target in targets:  # a group (like a house) colours all of its parts
+        _apply_color(target, rgb)
     return f"'{obj.name}' is now coloured ({rgb[0]:g}, {rgb[1]:g}, {rgb[2]:g})."
 
 
@@ -289,20 +426,81 @@ def scale_object(name, factor):
     return f"Scaled '{obj.name}' by {factor:g}."
 
 
+def add_box(name, width, depth, height, x=0, y=0, z=0, parent=None):
+    """A box with its own width (x), depth (y) and height (z), standing on (x, y, z).
+
+    With a parent, the box becomes a part of that group and x, y, z are measured from the
+    group's origin, so the box moves with the group.
+    """
+    name = _name(name)
+    sizes = [_number(v, label, 0.01, 100) for v, label in ((width, "width"), (depth, "depth"), (height, "height"))]
+    location = (_coord(x, "x"), _coord(y, "y"), _coord(z, "z"))
+    parent_obj = _find(parent) if parent else None
+    old = bpy.data.objects.get(name)
+    if old is not None:
+        _remove_with_parts(old)  # same name again: replace, never duplicate
+    obj = bpy.data.objects.new(name, _mesh_from_boxes(name, [(*sizes, 0.0, 0.0, 0.0)]))
+    _scene().collection.objects.link(obj)
+    obj.parent = parent_obj
+    obj.location = location
+    obj["orvyn_kind"] = "box"
+    bpy.context.view_layer.update()
+    top, _ = _top_and_size(obj)
+    group = f" as a part of '{parent_obj.name}'" if parent_obj else ""
+    return (f"Added box '{obj.name}' ({sizes[0]:g} x {sizes[1]:g} x {sizes[2]:g} m){group}, "
+            f"top at z={top:.2f}.")
+
+
+def add_house(name="house", rooms=2, width=8, depth=6, wall_height=2.8, x=0, y=0, z=0, roof=True):
+    """A house as one group: floor, walls (with doors and windows) and an optional roof.
+
+    The group is an empty object; its parts are 'NAME_floor', 'NAME_walls' and 'NAME_roof', so
+    the whole house moves, turns and is deleted as one, and each part can be coloured on its own.
+    """
+    name = _name(name)
+    rooms = int(_number(rooms, "rooms", 1, 6))
+    width = _number(width, "width", 3, 40)
+    depth = _number(depth, "depth", 3, 40)
+    wall_height = _number(wall_height, "wall_height", 2.4, 6)
+    if width / rooms < 2:
+        raise CommandError(f"{rooms} rooms need a house at least {2 * rooms} m wide.")
+    location = (_coord(x, "x"), _coord(y, "y"), _coord(z, "z"))
+    old = bpy.data.objects.get(name)
+    if old is not None:
+        _remove_with_parts(old)  # same name again: rebuild it, never duplicate
+
+    plan = house_plan(rooms, width, depth, wall_height)
+    group = bpy.data.objects.new(name, None)  # an empty: the handle that holds the parts together
+    group.empty_display_type = "PLAIN_AXES"
+    _scene().collection.objects.link(group)
+    group.location = location
+    group["orvyn_kind"] = "house"
+    parts = [_add_part(f"{name}_floor", _mesh_from_boxes(f"{name}_floor", plan["floor"]), group, HOUSE_COLORS["floor"]),
+             _add_part(f"{name}_walls", _mesh_from_boxes(f"{name}_walls", plan["walls"]), group, HOUSE_COLORS["walls"])]
+    if str(roof).lower() not in ("false", "0", "no"):
+        parts.append(_add_part(f"{name}_roof", _mesh_from_roof(f"{name}_roof", plan["roof"]), group, HOUSE_COLORS["roof"]))
+    rooms_text = "; ".join(f"room {i + 1} centre x={location[0] + cx:g} y={location[1] + cy:g}"
+                           for i, (cx, cy) in enumerate(plan["rooms"]))
+    floor_top = location[2] + plan["floor_top"]
+    return (f"Added house '{name}' ({width:g} x {depth:g} m, {rooms} rooms, walls {wall_height:g} m high) "
+            f"made of: {', '.join(p.name for p in parts)}. {rooms_text}. "
+            f"To furnish a room, place objects at its centre with z={floor_top:g} (the floor top).")
+
+
 def delete_object(name):
     """Delete one object. Orvyn asks the user for approval BEFORE it sends this command."""
     obj = _find(name)
     deleted = obj.name
-    bpy.data.objects.remove(obj, do_unlink=True)
-    return f"Deleted '{deleted}'."
+    count = _remove_with_parts(obj)  # a group is deleted together with its parts
+    return f"Deleted '{deleted}'" + (f" and its {count - 1} parts." if count > 1 else ".")
 
 
 def clear_scene():
     """Delete every mesh object; cameras and lights stay. Orvyn asks the user for approval first."""
-    meshes = [obj for obj in _scene().objects if obj.type == "MESH"]
-    for obj in meshes:
+    doomed = [obj for obj in _scene().objects if obj.type == "MESH" or "orvyn_kind" in obj]
+    for obj in doomed:
         bpy.data.objects.remove(obj, do_unlink=True)
-    return f"Deleted {len(meshes)} objects. Cameras and lights were kept."
+    return f"Deleted {len(doomed)} objects. Cameras and lights were kept."
 
 
 def save_scene(path):
@@ -325,6 +523,8 @@ COMMANDS = {
     "rotate_object": rotate_object,
     "scale_object": scale_object,
     "delete_object": delete_object,
+    "add_box": add_box,
+    "add_house": add_house,
     "clear_scene": clear_scene,
     "save_scene": save_scene,
 }
