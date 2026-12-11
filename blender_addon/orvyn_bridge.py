@@ -37,7 +37,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 4, 0),
+    "version": (1, 5, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -235,6 +235,138 @@ def check_script(code):
         elif isinstance(node, (ast.Global, ast.Nonlocal, ast.AsyncFunctionDef, ast.Await)):
             problems.append(f"Line {line}: '{type(node).__name__}' is not allowed.")
     return list(dict.fromkeys(problems))  # each problem once
+
+
+# ---------- building helpers that every script gets: group() and part() ----------
+# The same colour names as Orvyn's COLORS (src/scene_tools.py); a test keeps the two lists equal.
+COLOR_NAMES = {
+    "red": (0.8, 0.05, 0.05), "dark red": (0.4, 0.0, 0.0), "orange": (1.0, 0.4, 0.0),
+    "yellow": (1.0, 0.85, 0.0), "gold": (1.0, 0.7, 0.1), "green": (0.1, 0.6, 0.1),
+    "dark green": (0.0, 0.3, 0.05), "lime": (0.5, 1.0, 0.0), "blue": (0.05, 0.2, 0.9),
+    "light blue": (0.4, 0.7, 1.0), "navy": (0.0, 0.05, 0.35), "cyan": (0.0, 0.8, 0.9),
+    "purple": (0.45, 0.1, 0.7), "pink": (1.0, 0.45, 0.7), "brown": (0.4, 0.22, 0.08),
+    "wood": (0.55, 0.35, 0.17), "beige": (0.9, 0.8, 0.6), "white": (1.0, 1.0, 1.0),
+    "silver": (0.75, 0.75, 0.78), "grey": (0.5, 0.5, 0.5), "gray": (0.5, 0.5, 0.5),
+    "dark grey": (0.15, 0.15, 0.15), "black": (0.02, 0.02, 0.02),
+}
+PART_SHAPES = ("cube", "sphere", "cylinder", "cone")
+
+
+def resolve_color(value):
+    """A colour name, a hex code like '#ff8800', or (r, g, b) from 0 to 1 -> (r, g, b). None stays None."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in COLOR_NAMES:
+            return COLOR_NAMES[text]
+        if len(text) == 7 and text.startswith("#"):
+            try:
+                return tuple(int(text[i:i + 2], 16) / 255 for i in (1, 3, 5))
+            except ValueError:
+                pass
+        raise CommandError(f"Unknown colour '{value}'. Use a name such as {', '.join(list(COLOR_NAMES)[:8])}, "
+                           "or a hex code like '#ff8800'.")
+    try:
+        rgb = tuple(float(v) for v in value)
+    except (TypeError, ValueError):
+        raise CommandError("A colour must be a name, a hex code or three numbers from 0 to 1.")
+    if len(rgb) not in (3, 4) or not all(0 <= v <= 1 for v in rgb[:3]):
+        raise CommandError("A colour must be three numbers from 0 to 1.")
+    return rgb[:3]
+
+
+def part_dimensions(size):
+    """A part's size: one number (all sides) or (x, y, z) in metres, each 0.005 to 100."""
+    if isinstance(size, (int, float)):
+        size = (size, size, size)
+    try:
+        dims = tuple(float(v) for v in size)
+    except (TypeError, ValueError):
+        raise CommandError("A part's size must be a number or (x, y, z) in metres.")
+    if len(dims) != 3 or not all(0.005 <= v <= 100 for v in dims):
+        raise CommandError("A part's size must be three numbers between 0.005 and 100 metres.")
+    return dims
+
+
+def _vector3(value, label, low=-MAX_COORD, high=MAX_COORD):
+    try:
+        numbers = tuple(float(v) for v in value)
+    except (TypeError, ValueError):
+        raise CommandError(f"{label} must be three numbers (x, y, z).")
+    if len(numbers) != 3 or not all(low <= v <= high for v in numbers):
+        raise CommandError(f"{label} must be three numbers between {low:g} and {high:g}.")
+    return numbers
+
+
+def _resolve_parent(parent):
+    if parent is None or parent == "":
+        return None
+    return parent if not isinstance(parent, str) else _find(parent)
+
+
+def script_group(name, location=(0, 0, 0)):
+    """group("car"): an empty handle for a model. Parts with parent=it move, turn and export with it.
+    location is where the model's bottom centre stands. Re-using a name replaces the old model."""
+    name = _name(name)
+    old = bpy.data.objects.get(name)
+    if old is not None:
+        _remove_with_parts(old)  # a retried script replaces the model instead of making a second one
+    group = bpy.data.objects.new(name, None)
+    group.empty_display_type = "PLAIN_AXES"
+    _scene().collection.objects.link(group)
+    group.location = _vector3(location, "location")
+    group["orvyn_kind"] = "model"
+    return group
+
+
+def script_part(name, shape, size, location=(0, 0, 0), rotation=(0, 0, 0), color=None, parent=None,
+                bevel=0.0, smooth=None):
+    """part("car_wheel_1", "cylinder", (0.7, 0.7, 0.3), (1.3, 0.9, 0.35), rotation=(90, 0, 0), color="black",
+    parent=car, bevel=0.03): one coloured part. size is its real (x, y, z) size in metres; location is its
+    CENTRE (measured from the parent, if any); rotation is in degrees; bevel rounds the edges (metres)."""
+    name = _name(name)
+    if shape not in PART_SHAPES:
+        raise CommandError(f"Unknown part shape '{shape}'. Use one of: {', '.join(PART_SHAPES)}.")
+    dims = part_dimensions(size)
+    location = _vector3(location, "location")
+    rotation = _vector3(rotation, "rotation", -360, 360)
+    rgb = resolve_color(color)
+    bevel = min(_number(bevel, "bevel", 0, 10), min(dims) * 0.45)  # too big a bevel is made smaller, not refused
+    parent_obj = _resolve_parent(parent)
+    old = bpy.data.objects.get(name)
+    if old is not None:
+        _remove_with_parts(old)
+    bm = bmesh.new()
+    if shape == "cube":
+        bmesh.ops.create_cube(bm, size=1.0)
+    elif shape == "sphere":
+        bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.5)
+    else:  # cylinder, or cone (top radius 0); the axis is z before rotation
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=0.5,
+                              radius2=0.0 if shape == "cone" else 0.5, depth=1.0)
+    bmesh.ops.scale(bm, vec=dims, verts=bm.verts)  # real size in the mesh, so bevels stay even
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    if smooth is None:
+        smooth = shape != "cube"   # round shapes look better smooth; boxes keep sharp faces
+    if smooth:
+        for polygon in mesh.polygons:
+            polygon.use_smooth = True
+    obj = bpy.data.objects.new(name, mesh)
+    _scene().collection.objects.link(obj)
+    obj.parent = parent_obj
+    obj.location = location
+    obj.rotation_euler = [math.radians(d) for d in rotation]
+    obj["orvyn_kind"] = "part" if parent_obj else "model"
+    if bevel > 0:
+        modifier = obj.modifiers.new("Bevel", "BEVEL")
+        modifier.width = bevel
+        modifier.segments = 3
+        modifier.limit_method = "ANGLE"
+    _apply_color(obj, rgb or COLOR_NAMES["grey"])
+    return obj
 
 
 def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -612,10 +744,10 @@ def run_script(code):
     problems = check_script(code)  # check first, before Blender is touched at all
     if problems:
         raise CommandError("The script was refused: " + " ".join(problems[:5]))
-    before = {obj.name for obj in bpy.data.objects}
-    printed = execute_script(code)
+    before = {obj.as_pointer() for obj in bpy.data.objects}
+    printed = execute_script(code, {"group": script_group, "part": script_part})
     bpy.context.view_layer.update()
-    added = [obj for obj in _scene().objects if obj.name not in before]
+    added = [obj for obj in _scene().objects if obj.as_pointer() not in before]
     for obj in added:
         if "orvyn_kind" not in obj:
             obj["orvyn_kind"] = "script"

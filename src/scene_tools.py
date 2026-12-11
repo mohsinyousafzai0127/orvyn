@@ -263,12 +263,16 @@ def save_scene(filename: str) -> str:
 def run_blender_script(code: str, purpose: str) -> str:
     """Write and run a short Blender Python script, ONLY for things the other tools cannot make
     (for example a car, a tree, a robot or a spiral staircase). purpose: a few words such as
-    'a low-poly red car'. Rules for the code: only import bpy, bmesh, math, mathutils or random; build
-    with bpy.ops.mesh.primitive_*_add(...) or bpy.data/bmesh; put all parts under one empty or join them
-    and give the model a short lowercase name; its bottom at z=0 unless told otherwise; at most 80 lines.
-    Not allowed: files, other modules, bpy.ops other than object/mesh/curve/material/transform, names
-    starting with _ . The user must approve every script. If it fails, read the error, fix the script
-    and try once more."""
+    'a low-poly red car'. Every script already has two helpers (no import needed):
+      g = group("car", location=(0, 0, 0))   -> the model's handle; location = where its bottom stands
+      part(name, shape, size, location, rotation=(0, 0, 0), color=None, parent=g, bevel=0.0)
+        shape: cube, sphere, cylinder or cone (axis along z before rotation); size: real (x, y, z)
+        size in metres; location: the part's CENTRE, measured from the group; rotation in degrees;
+        color: a colour name or '#rrggbb'; bevel: rounds the edges, in metres.
+    Build with group() and part() whenever you can. Other allowed imports: bpy, bmesh, math, mathutils,
+    random. Not allowed: files, other modules, bpy.ops other than object/mesh/curve/material/transform,
+    names starting with _ . At most 80 lines. The user must approve every script. If it fails, read the
+    error, fix the script and try once more."""
     if not scripts_enabled():
         return "ERROR: Running scripts is switched off (ORVYN_ALLOW_SCRIPTS=0). Use the other 3D tools."
     try:
