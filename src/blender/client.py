@@ -15,22 +15,37 @@ import os
 import socket
 import threading
 
+from src.config import get_3d_app
+
 logger = logging.getLogger("orvyn")
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 9876
+# Which 3D app Orvyn talks to (ORVYN_3D_APP). Both speak the same JSON protocol, so only the
+# name and the port differ: the tools and the agent do not change at all.
+APPS = {
+    "blender": {"name": "Blender", "port_setting": "ORVYN_BLENDER_PORT", "default_port": 9876},
+    "unity": {"name": "Unity", "port_setting": "ORVYN_UNITY_PORT", "default_port": 9877},
+}
 CONNECT_TIMEOUT = 3.0    # local, so instant if Blender is listening; Windows takes ~2 s to refuse
 REPLY_TIMEOUT = 20.0     # a big preset can take a moment; the add-on itself gives up after 15 s
 MAX_REPLY_BYTES = 1_000_000
 
 
-def get_port() -> int:
-    """Port of the 3D app (override with ORVYN_BLENDER_PORT, 1024 to 65535)."""
+def get_app() -> str:
+    """The 3D app to use: 'blender' (default) or 'unity' (set ORVYN_3D_APP)."""
+    return get_3d_app()
+
+
+def get_port(app: str = "blender") -> int:
+    """Port of the 3D app (override with ORVYN_BLENDER_PORT or ORVYN_UNITY_PORT, 1024 to 65535)."""
+    settings = APPS[app]
+    default = settings["default_port"]
     try:
-        port = int(os.getenv("ORVYN_BLENDER_PORT", DEFAULT_PORT))
+        port = int(os.getenv(settings["port_setting"], default))
     except ValueError:
-        return DEFAULT_PORT
-    return port if 1024 <= port <= 65535 else DEFAULT_PORT
+        return default
+    return port if 1024 <= port <= 65535 else default
 
 
 def _fail(message: str) -> dict:
@@ -69,7 +84,8 @@ class SceneClient:
         try:
             sock = socket.create_connection((HOST, self.port), timeout=self.connect_timeout)
         except OSError:  # refused, or (on Windows) a slow refusal that ends as a timeout
-            return _fail(f"{app} is not connected. Open {app} and check that the Orvyn tab says "
+            where = "Unity's Console" if app == "Unity" else "the Orvyn tab"
+            return _fail(f"{app} is not connected. Open {app} and check that {where} says "
                          f"'Listening on {HOST}:{self.port}'.")
         try:
             with sock:
@@ -111,7 +127,8 @@ def get_client() -> SceneClient:
     """The one shared client that the scene tools use (created on first use)."""
     global _client
     if _client is None:
-        _client = SceneClient()
+        app = get_app()
+        _client = SceneClient(port=get_port(app), app_name=APPS[app]["name"])
     return _client
 
 

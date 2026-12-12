@@ -15,6 +15,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from src import config
 from src.errors import MESSAGES
 
 COMMANDS = {
@@ -60,8 +61,9 @@ class ConsoleUI:
     def banner(self, model: str, prompt_version: str, tools) -> None:
         body = Text()
         body.append("Orvyn", style="bold cyan")
-        body.append("  AI agent for 3D modelling in Blender\n", style="cyan")
-        body.append(f"Model: {model}   Prompt: {prompt_version}   Tools: {len(tools)}\n", style="dim")
+        app = "Unity" if config.get_3d_app() == "unity" else "Blender"
+        body.append(f"  AI agent for 3D modelling in {app}\n", style="cyan")
+        body.append(f"Model: {model}   Prompt: {prompt_version}   Tools: {len(tools)}   Target: {app}\n", style="dim")
         body.append("Type a request, or /help for commands.", style="dim")
         self.console.print(Panel(body, border_style="cyan"))
 

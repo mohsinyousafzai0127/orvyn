@@ -48,9 +48,27 @@ def get_wake_threshold() -> float:
     return value if 0.1 <= value <= 0.99 else DEFAULT_WAKE_THRESHOLD
 
 
+# Added to the prompt when Orvyn talks to Unity instead of Blender (ORVYN_3D_APP=unity).
+UNITY_NOTE = """
+
+Current 3D app: UNITY (not Blender). Keep using the same directions (x right, y back, z up, z = bottom height);
+Orvyn converts them for Unity. In Unity you can use add_object with cube, sphere, cylinder, capsule or plane,
+add_box, list_objects, set_color, move_object, rotate_object, scale_object, delete_object, clear_scene and
+save_scene. The presets (table, chair, lamp, goblet), cones, add_house, run_blender_script and export_model
+only work in Blender: say so plainly and build the thing from boxes and simple shapes instead.
+"""
+
+
+def get_3d_app() -> str:
+    """'blender' (default) or 'unity', from ORVYN_3D_APP."""
+    app = os.getenv("ORVYN_3D_APP", "blender").strip().lower()
+    return app if app in ("blender", "unity") else "blender"
+
+
 def load_system_prompt(version: str = PROMPT_VERSION) -> str:
-    """Load a versioned system prompt from the prompts/ folder."""
+    """Load a versioned system prompt from the prompts/ folder (plus the Unity note when using Unity)."""
     path = PROMPTS_DIR / f"system_{version}.md"
     if not path.exists():
         raise ConfigError(f"System prompt file not found: {path.name}")
-    return path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    return text + UNITY_NOTE if get_3d_app() == "unity" else text

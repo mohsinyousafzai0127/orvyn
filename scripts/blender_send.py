@@ -7,6 +7,8 @@ Run from the project folder while Blender is open with the add-on enabled (Power
     python scripts\\blender_send.py list_objects
 
 Arguments are written as key=value. Numbers become numbers, everything else stays text.
+Add --unity (or --port 9877) before the command to talk to the Unity bridge instead:
+    python scripts\\blender_send.py --unity add_object kind=cube name=box
 """
 import json
 import socket
@@ -42,13 +44,19 @@ def send(command: str, args: dict, host: str = HOST, port: int = PORT, timeout: 
 
 
 def main(argv) -> int:
+    port, app = PORT, "Blender"
+    argv = list(argv)
+    if argv[:1] == ["--unity"]:
+        port, app, argv = 9877, "Unity", argv[1:]
+    elif argv[:1] == ["--port"] and len(argv) >= 2 and argv[1].isdigit():
+        port, app, argv = int(argv[1]), "the 3D app", argv[2:]
     if not argv:
         print(__doc__)
         return 1
     try:
-        reply = send(argv[0], parse_pairs(argv[1:]))
+        reply = send(argv[0], parse_pairs(argv[1:]), port=port)
     except OSError as exc:
-        print(f"Could not reach Blender on {HOST}:{PORT} ({exc}). Is the Orvyn Bridge add-on enabled?")
+        print(f"Could not reach {app} on {HOST}:{port} ({exc}). Is the Orvyn Bridge running?")
         return 1
     print(json.dumps(reply, indent=2))
     return 0 if reply.get("ok") else 1

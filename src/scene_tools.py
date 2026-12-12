@@ -21,7 +21,7 @@ from langchain_core.tools import tool
 
 from src import approval
 from src.blender.client import get_client
-from src.config import ROOT_DIR
+from src.config import ROOT_DIR, get_3d_app
 
 SCENES_DIR = ROOT_DIR / "scenes"   # save_scene can only write .blend files in this folder
 EXPORTS_DIR = ROOT_DIR / "exports"  # export_model can only write .fbx/.obj/.glb files in this folder
@@ -116,6 +116,14 @@ def check_script(code: str):
     return _script_checker(code)
 
 
+def blender_only(what: str):
+    """An 'ERROR: ...' text when Orvyn is talking to Unity, because this tool only exists in Blender."""
+    if get_3d_app() == "unity":
+        return (f"ERROR: {what} only works in Blender. Orvyn is connected to Unity "
+                "(ORVYN_3D_APP=unity); build it from add_box and simple shapes instead.")
+    return None
+
+
 def scripts_enabled() -> bool:
     """Scripts can be switched off with ORVYN_ALLOW_SCRIPTS=0 (for example for a strict demo)."""
     return os.getenv("ORVYN_ALLOW_SCRIPTS", "1").strip().lower() not in ("0", "false", "no", "off")
@@ -170,6 +178,9 @@ def add_house(name: str = "house", rooms: int = 2, width: float = 8.0, depth: fl
     roof=False leaves the roof off so you can see inside. The house is one group: its parts are
     NAME_floor, NAME_walls and NAME_roof, which can be coloured or deleted on their own. The reply gives
     each room's centre and the floor height, so you can put furniture inside the rooms."""
+    refused = blender_only("add_house")
+    if refused:
+        return refused
     return run_command("add_house", name=name, rooms=rooms, width=width, depth=depth,
                        wall_height=wall_height, x=x, y=y, z=z, roof=roof)
 
@@ -241,10 +252,28 @@ def clear_scene() -> str:
     return run_command("clear_scene")
 
 
+def save_unity_scene(filename: str) -> str:
+    """Unity keeps scenes in its project (Assets/Scenes). Unity answers 'EXISTS: ...' if the scene is
+    already there; then the user is asked, and only a 'yes' sends overwrite=True."""
+    name = (filename or "").strip()
+    if name.lower().endswith(".unity"):
+        name = name[:-6].strip()
+    if not SCENE_NAME_PATTERN.match(name):
+        return "ERROR: Use a simple scene name with letters, numbers, spaces, - or _ (no folders)."
+    result = run_command("save_scene", name=name)
+    if not result.startswith("ERROR: EXISTS:"):
+        return result
+    if not approval.request_approval(f"Orvyn wants to OVERWRITE the Unity scene Assets/Scenes/{name}.unity."):
+        return "ERROR: The user did not approve overwriting the scene, so nothing was saved."
+    return run_command("save_scene", name=name, overwrite=True)
+
+
 @tool
 def save_scene(filename: str) -> str:
     """Save the scene as a .blend file in the Orvyn scenes folder, for example 'dining_room'.
     Overwriting an existing file needs the user's approval."""
+    if get_3d_app() == "unity":
+        return save_unity_scene(filename)
     try:
         path = resolve_scene_path(filename)
     except ValueError as exc:
@@ -273,6 +302,9 @@ def run_blender_script(code: str, purpose: str) -> str:
     random. Not allowed: files, other modules, bpy.ops other than object/mesh/curve/material/transform,
     names starting with _ . At most 80 lines. The user must approve every script. If it fails, read the
     error, fix the script and try once more."""
+    refused = blender_only("run_blender_script")
+    if refused:
+        return refused
     if not scripts_enabled():
         return "ERROR: Running scripts is switched off (ORVYN_ALLOW_SCRIPTS=0). Use the other 3D tools."
     try:
@@ -295,6 +327,9 @@ def export_model(filename: str, name: str = "", format: str = "fbx") -> str:
     filename: a simple name such as 'car'. name: the object or group to export (for example 'house');
     leave it empty to export the whole scene. format: fbx (best for Unity, the default), obj or glb.
     Overwriting an existing file needs the user's approval."""
+    refused = blender_only("export_model")
+    if refused:
+        return refused
     fmt = (format or "fbx").strip().lower().lstrip(".")
     if fmt not in EXPORT_FORMATS:
         return f"ERROR: Unknown format '{format}'. Use one of: {', '.join(EXPORT_FORMATS)}."
