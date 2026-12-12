@@ -13,3 +13,6 @@ scenes/
 
 # Models exported by Orvyn's export_model tool
 exports/
+
+# Windows games built by Orvyn's build_game_exe tool
+games/

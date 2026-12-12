@@ -140,6 +140,11 @@ namespace Orvyn
             {
                 reply = OrvynCommands.Fail("The request was empty.");
             }
+            else if (IsBuildStatus(line))
+            {
+                // answered right here: during a build Unity's main thread is frozen
+                reply = OrvynMiniJson.Serialize(new Dictionary<string, object> { { "ok", true }, { "result", OrvynExeBuilder.Status() } });
+            }
             else
             {
                 var job = new Job { Line = line };
@@ -150,6 +155,19 @@ namespace Orvyn
             }
             byte[] bytes = Encoding.UTF8.GetBytes(reply + "\n");
             stream.Write(bytes, 0, bytes.Length);
+        }
+
+        static bool IsBuildStatus(string line)
+        {
+            try
+            {
+                return OrvynMiniJson.Parse(line) is Dictionary<string, object> request
+                       && request.TryGetValue("command", out object command) && command as string == "build_status";
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         static string ReadLine(NetworkStream stream)

@@ -28,7 +28,7 @@ namespace Orvyn
         const int MaxNameChars = 60;
         const double MaxCoord = 1000;
         const string ScenesFolder = "Assets/Scenes";
-        static readonly HashSet<string> ReadOnly = new HashSet<string> { "ping", "list_objects" };
+        static readonly HashSet<string> ReadOnly = new HashSet<string> { "ping", "list_objects", "build_status" };
         // Components that mark scene objects Orvyn must never list or clear.
         static readonly HashSet<string> KeepTypes = new HashSet<string> { "Camera", "Light", "Volume", "EventSystem", "Canvas" };
 
@@ -49,6 +49,8 @@ namespace Orvyn
                 { "clear_scene", (new string[0], a => ClearScene()) },
                 { "save_scene", (new[] { "name", "overwrite" }, SaveScene) },
                 { "build_game", (new[] { "level" }, a => OrvynGameBuilder.Build(a.Dict("level"))) },
+                { "build_exe", (new[] { "path", "title" }, a => OrvynExeBuilder.StartBuild(a.Text("path"), a.Text("title"))) },
+                { "build_status", (new string[0], a => OrvynExeBuilder.Status()) },
             };
 
         // ---------- one request -> one reply (never throws) ----------
@@ -131,6 +133,9 @@ namespace Orvyn
             }
 
             public float Coord(string key) => Number(key, -MaxCoord, MaxCoord, 0);
+
+            public string Text(string key) =>
+                values.TryGetValue(key, out object v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : "";
 
             public Dictionary<string, object> Dict(string key) =>
                 values.TryGetValue(key, out object v) ? v as Dictionary<string, object> : null;

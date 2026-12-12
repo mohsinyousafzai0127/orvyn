@@ -9,11 +9,17 @@ Directions are Orvyn's: x = right, y = forward (away from the camera), in metres
 centred on (0, 0): x goes from -width/2 to +width/2 and y from -length/2 to +length/2.
 """
 import json
+import os
+import subprocess
+import sys
+import time
 
 from langchain_core.tools import tool
 
-from src.config import get_3d_app
-from src.scene_tools import COLORS, parse_color, run_command
+from src import approval
+from src.blender.client import get_client
+from src.config import ROOT_DIR, get_3d_app
+from src.scene_tools import COLORS, SCENE_NAME_PATTERN, parse_color, run_command
 
 MODES = ("gates", "match", "collect")
 OBJECT_TYPES = ("gate", "pad", "tile", "coin", "hazard", "wall", "goal")
@@ -22,6 +28,10 @@ TOP_KEYS = {"title", "goal", "mode", "colors", "floor", "player", "objects", "li
             "coins_to_win", "round_time", "rounds_to_win", "number_keys"}
 OBJECT_KEYS = {"type", "x", "y", "z", "color", "width", "depth", "height", "size", "move"}
 MAX_OBJECTS = 200
+GAMES_DIR = ROOT_DIR / "games"        # built .exe games go here: games/<name>/<name>.exe
+POLL_SECONDS = 3.0                    # how often Orvyn asks Unity "is the build done?"
+MAX_BUILD_SECONDS = 15 * 60
+MAX_SILENT_SECONDS = 90               # Unity may not answer at all for a while during a build
 
 
 class LevelError(ValueError):
@@ -222,4 +232,93 @@ def make_game(level_json: str) -> str:
     return run_command("build_game", level=level)
 
 
-GAME_TOOLS = [make_game]
+def game_exe_path(name: str):
+    """games/<name>/<name>.exe for a simple name, or raise ValueError. Spaces become underscores."""
+    clean = (name or "").strip()
+    if clean.lower().endswith(".exe"):
+        clean = clean[:-4].strip()
+    clean = clean.replace(" ", "_")
+    if not SCENE_NAME_PATTERN.match(clean):
+        raise ValueError("Use a simple game name with letters, numbers, - or _ (no folders), for example 'chameleon_gate'.")
+    root = GAMES_DIR.resolve()
+    path = (root / clean / f"{clean}.exe").resolve()
+    if path.parent.parent != root:
+        raise ValueError("Games can only be built in the games folder.")
+    return path
+
+
+def _ask_status():
+    reply = get_client().send("build_status")
+    return reply.get("result") if reply.get("ok") and isinstance(reply.get("result"), dict) else None
+
+
+def _relative(path) -> str:
+    return f"games/{path.parent.name}/{path.name}"
+
+
+@tool
+def build_game_exe(name: str, title: str = "") -> str:
+    """Build the game that is in Unity now (made with make_game) as a Windows .exe that runs without Unity.
+    name: a simple name such as 'chameleon_gate'; the game goes to games/<name>/<name>.exe.
+    title: the window title (use the game's title). Building takes 1 to 3 minutes; Unity is busy meanwhile.
+    Replacing an existing build needs the user's approval. Unity only."""
+    if get_3d_app() != "unity":
+        return "ERROR: build_game_exe only works in Unity (ORVYN_3D_APP=unity)."
+    try:
+        path = game_exe_path(name)
+    except ValueError as exc:
+        return f"ERROR: {exc}"
+    if path.exists() and not approval.request_approval(f"Orvyn wants to REPLACE the built game {_relative(path)}."):
+        return "ERROR: The user did not approve replacing the game, so nothing was built."
+    started = run_command("build_exe", path=str(path), title=(title or "").strip()[:60])
+    if started.startswith("ERROR:"):
+        return started
+    began = time.monotonic()
+    last_answer = began
+    while time.monotonic() - began < MAX_BUILD_SECONDS:
+        time.sleep(POLL_SECONDS)
+        status = _ask_status()
+        now = time.monotonic()
+        if status is None:   # Unity is too busy to answer: keep waiting for a while
+            if now - last_answer > MAX_SILENT_SECONDS:
+                break
+            continue
+        last_answer = now
+        if status.get("state") == "done":
+            return (f"{status.get('message')} The game is {_relative(path)}: double-click it to play "
+                    "(or ask me to play it). Keys: WASD/arrows, Space, number keys, R restarts, Alt+F4 closes.")
+        if status.get("state") == "failed":
+            return f"ERROR: {status.get('message')}"
+        if status.get("state") == "idle":   # Unity reloaded and forgot the build: look for the file
+            break
+    if path.exists():
+        return f"The build seems to have finished: {_relative(path)} exists. Double-click it to play."
+    return "ERROR: The build did not finish in time. Look at Unity's Console, then try again."
+
+
+def _launch(path) -> None:
+    if sys.platform == "win32":
+        os.startfile(str(path))   # opens the game like a double-click
+    else:
+        subprocess.Popen([str(path)], cwd=str(path.parent))
+
+
+@tool
+def play_game(name: str) -> str:
+    """Start a game that Orvyn built with build_game_exe, for example 'chameleon_gate'.
+    Only games in Orvyn's games folder can be started."""
+    try:
+        path = game_exe_path(name)
+    except ValueError as exc:
+        return f"ERROR: {exc}"
+    if not path.exists():
+        built = sorted(p.name for p in GAMES_DIR.glob("*/*.exe")) if GAMES_DIR.exists() else []
+        return f"ERROR: There is no built game called '{path.stem}'. Built games: {', '.join(built) or 'none yet'}."
+    try:
+        _launch(path)
+    except OSError as exc:
+        return f"ERROR: Could not start the game ({type(exc).__name__})."
+    return f"Started {_relative(path)}. Alt+F4 closes it."
+
+
+GAME_TOOLS = [make_game, build_game_exe, play_game]

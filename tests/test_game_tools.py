@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from src import config, game_tools
+from src import approval, config, game_tools
 from src.blender import client as client_module
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -154,3 +154,147 @@ def test_the_demo_script_sends_a_checked_example(mode):
     assert module.main([mode], client=fake) == 0
     command, args = fake.sent[0]
     assert command == "build_game" and args["level"]["mode"] == mode
+
+
+# ---------- the Windows .exe (build_game_exe / play_game) ----------
+class FakeBuilder:
+    """Answers build_exe once, then each build_status from a list (None = Unity too busy to answer)."""
+
+    def __init__(self, statuses, start_reply=None):
+        self.statuses = list(statuses)
+        self.start_reply = start_reply or {"ok": True, "result": "Building..."}
+        self.sent = []
+
+    def send(self, command, **args):
+        self.sent.append((command, args))
+        if command == "build_exe":
+            return self.start_reply
+        status = self.statuses.pop(0) if self.statuses else {"state": "building"}
+        if status is None:
+            return {"ok": False, "error": "Unity did not answer."}
+        return {"ok": True, "result": status}
+
+
+@pytest.fixture
+def builder(monkeypatch, tmp_path):
+    """Unity mode, a temporary games folder, no real waiting, and approval answered 'yes'."""
+    monkeypatch.setenv("ORVYN_3D_APP", "unity")
+    monkeypatch.setattr(game_tools, "GAMES_DIR", tmp_path / "games")
+    clock = {"now": 0.0}
+    monkeypatch.setattr(game_tools.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(game_tools.time, "sleep", lambda s: clock.__setitem__("now", clock["now"] + s))
+    original = client_module.get_client()
+    asked = []
+    approval.set_approver(lambda text: asked.append(text) or True)
+
+    def use(statuses, **kw):
+        fake = FakeBuilder(statuses, **kw)
+        client_module.set_client(fake)
+        return fake
+
+    use.asked = asked
+    use.games = tmp_path / "games"
+    yield use
+    client_module.set_client(original)
+    approval.clear_approver()
+
+
+def build(name="chameleon_gate", title="Chameleon Gate"):
+    return game_tools.build_game_exe.invoke({"name": name, "title": title})
+
+
+def test_game_exe_path_is_inside_the_games_folder(builder):
+    path = game_tools.game_exe_path("Chameleon Gate")
+    assert path == (builder.games / "Chameleon_Gate" / "Chameleon_Gate.exe").resolve()
+    assert game_tools.game_exe_path("match.exe").name == "match.exe"
+    for bad in ("", "../evil", "C:\\Windows\\x", "a/b"):
+        with pytest.raises(ValueError):
+            game_tools.game_exe_path(bad)
+
+
+def test_build_waits_until_unity_says_done(builder):
+    fake = builder([{"state": "building"}, None, {"state": "done", "message": "Built in 40 s."}])
+    result = build()
+    assert result.startswith("Built in 40 s.") and "games/chameleon_gate/chameleon_gate.exe" in result
+    command, args = fake.sent[0]
+    assert command == "build_exe" and args["title"] == "Chameleon Gate"
+    assert args["path"].endswith("chameleon_gate.exe")
+    assert [c for c, _ in fake.sent[1:]] == ["build_status"] * 3
+
+
+def test_build_failure_is_reported(builder):
+    builder([{"state": "failed", "message": "Build failed: Windows Build Support is not installed."}])
+    assert build() == "ERROR: Build failed: Windows Build Support is not installed."
+
+
+def test_build_start_error_stops_at_once(builder):
+    fake = builder([], start_reply={"ok": False, "error": "There is no game in the scene. Use make_game first."})
+    assert build().startswith("ERROR: There is no game") and len(fake.sent) == 1
+
+
+def test_silent_unity_with_the_file_present_counts_as_finished(builder):
+    exe = builder.games / "chameleon_gate" / "chameleon_gate.exe"
+    builder([None] * 100)
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    builder.asked.clear()
+    approval.set_approver(lambda text: True)
+    assert "seems to have finished" in build()
+
+
+def test_silent_unity_without_a_file_times_out(builder):
+    builder([None] * 100)
+    assert build().startswith("ERROR: The build did not finish in time")
+
+
+def test_replacing_a_build_needs_approval(builder):
+    exe = builder.games / "chameleon_gate" / "chameleon_gate.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    fake = builder([{"state": "done", "message": "Built."}])
+    approval.set_approver(lambda text: False)
+    assert "did not approve" in build() and fake.sent == []
+
+
+def test_build_game_exe_is_unity_only(monkeypatch):
+    monkeypatch.setenv("ORVYN_3D_APP", "blender")
+    assert "only works in Unity" in build()
+
+
+def test_play_game_starts_only_built_games(builder, monkeypatch):
+    started = []
+    monkeypatch.setattr(game_tools, "_launch", started.append)
+    result = game_tools.play_game.invoke({"name": "match"})
+    assert result.startswith("ERROR: There is no built game called 'match'") and "none yet" in result
+    exe = builder.games / "match" / "match.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    assert game_tools.play_game.invoke({"name": "match"}).startswith("Started games/match/match.exe")
+    assert started == [exe.resolve()]
+    assert game_tools.play_game.invoke({"name": "..\\x"}).startswith("ERROR:")
+
+
+def test_unity_knows_build_exe_and_build_status():
+    commands = (ROOT / "unity_bridge" / "Editor" / "OrvynCommands.cs").read_text(encoding="utf-8")
+    assert '{ "build_exe",' in commands and '{ "build_status",' in commands
+    builder_cs = (ROOT / "unity_bridge" / "Editor" / "OrvynExeBuilder.cs").read_text(encoding="utf-8")
+    assert "BuildPipeline.BuildPlayer" in builder_cs and "EditorApplication.delayCall" in builder_cs
+
+
+def test_the_prompt_asks_for_an_exe_after_make_game():
+    assert "build_game_exe" in config.UNITY_NOTE and "play_game" in config.UNITY_NOTE
+
+
+def test_the_demo_script_can_also_build_the_exe(builder, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("unity_demo_game", ROOT / "scripts" / "unity_demo_game.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    fake = FakeBuilder([{"state": "done", "message": "Built."}])
+    fake.start_reply = {"ok": True, "result": "Building..."}
+    original_send = fake.send
+    fake.send = lambda command, **args: ({"ok": True, "result": "Built the game."} if command == "build_game"
+                                         else original_send(command, **args))
+    assert module.main(["gates", "--exe"], client=fake) == 0
+    assert [c for c, _ in fake.sent] == ["build_exe", "build_status"]
+    assert fake.sent[0][1]["path"].endswith("Chameleon_Gate.exe")

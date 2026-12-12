@@ -18,6 +18,8 @@ def build_agent():
     model = ChatGoogleGenerativeAI(
         model=config.get_model_name(),
         google_api_key=config.get_api_key(),
+        max_retries=1,   # fail fast; Orvyn's own call_with_retry already retries a few times
+        timeout=60,      # seconds for one Gemini answer
     )
     return create_agent(
         model=model,
