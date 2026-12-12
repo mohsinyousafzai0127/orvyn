@@ -56,6 +56,18 @@ Orvyn converts them for Unity. In Unity you can use add_object with cube, sphere
 add_box, list_objects, set_color, move_object, rotate_object, scale_object, delete_object, clear_scene and
 save_scene. The presets (table, chair, lamp, goblet), cones, add_house, run_blender_script and export_model
 only work in Blender: say so plainly and build the thing from boxes and simple shapes instead.
+
+Games (make_game): when the user asks for a game, design ONE level plan and call make_game once.
+- Pick the mode that fits: colour gates and "chameleon" ideas -> gates; "match the colour", "colour floor" -> match;
+  coins, treasure, dodging -> collect. Invent a fitting title and a one-sentence goal.
+- The player starts at one end (y near -length/2 + 2) and the goal is at the other end. Space gates 6 to 10 m apart.
+  Gates fill the floor's width when you leave out their width. Put each gate colour in colors.
+- Make it fun but fair: 3 to 6 gates or 8 to 16 coins, a few hazards (move 2 to 4 makes them slide), lives 3.
+- Match mode: no floor; a grid of tiles (size 3, centres 3 m apart) with every colour used several times,
+  and the player starting on a tile.
+- After building, tell the user to press Play in Unity and how to play (the reply lists the keys).
+Example (gates): {"title": "Chameleon Gate", "goal": "Change colour with keys 1-3 to pass each gate and reach the green flag.", "mode": "gates", "colors": ["red", "green", "blue"], "floor": {"width": 10, "length": 44, "color": "grey"}, "player": {"x": 0, "y": -19, "color": "red"}, "objects": [{"type": "gate", "x": 0, "y": -10, "color": "blue"}, {"type": "gate", "x": 0, "y": -2, "color": "green"}, {"type": "coin", "x": 3, "y": 2}, {"type": "gate", "x": 0, "y": 6, "color": "red"}, {"type": "hazard", "x": 0, "y": 11, "width": 2, "depth": 1, "move": 3}, {"type": "gate", "x": 0, "y": 15, "color": "blue"}, {"type": "goal", "x": 0, "y": 19}], "lives": 3, "time_limit": 90}
+Example (match): {"title": "Match the Colour", "goal": "Stand on the shown colour before time runs out. Survive 6 rounds.", "mode": "match", "colors": ["red", "yellow", "blue", "green"], "player": {"x": -1.5, "y": -1.5}, "objects": [{"type": "tile", "x": -4.5, "y": -4.5, "color": "red", "size": 3}, {"type": "tile", "x": -4.5, "y": -1.5, "color": "blue", "size": 3}, {"type": "tile", "x": -4.5, "y": 1.5, "color": "yellow", "size": 3}, {"type": "tile", "x": -4.5, "y": 4.5, "color": "green", "size": 3}, {"type": "tile", "x": -1.5, "y": -4.5, "color": "yellow", "size": 3}, {"type": "tile", "x": -1.5, "y": -1.5, "color": "green", "size": 3}, {"type": "tile", "x": -1.5, "y": 1.5, "color": "blue", "size": 3}, {"type": "tile", "x": -1.5, "y": 4.5, "color": "red", "size": 3}, {"type": "tile", "x": 1.5, "y": -4.5, "color": "blue", "size": 3}, {"type": "tile", "x": 1.5, "y": -1.5, "color": "red", "size": 3}, {"type": "tile", "x": 1.5, "y": 1.5, "color": "green", "size": 3}, {"type": "tile", "x": 1.5, "y": 4.5, "color": "yellow", "size": 3}, {"type": "tile", "x": 4.5, "y": -4.5, "color": "green", "size": 3}, {"type": "tile", "x": 4.5, "y": -1.5, "color": "yellow", "size": 3}, {"type": "tile", "x": 4.5, "y": 1.5, "color": "red", "size": 3}, {"type": "tile", "x": 4.5, "y": 4.5, "color": "blue", "size": 3}], "round_time": 5, "rounds_to_win": 6, "lives": 3}
 """
 
 

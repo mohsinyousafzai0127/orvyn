@@ -48,6 +48,7 @@ namespace Orvyn
                 { "delete_object", (new[] { "name" }, DeleteObject) },
                 { "clear_scene", (new string[0], a => ClearScene()) },
                 { "save_scene", (new[] { "name", "overwrite" }, SaveScene) },
+                { "build_game", (new[] { "level" }, a => OrvynGameBuilder.Build(a.Dict("level"))) },
             };
 
         // ---------- one request -> one reply (never throws) ----------
@@ -130,6 +131,9 @@ namespace Orvyn
             }
 
             public float Coord(string key) => Number(key, -MaxCoord, MaxCoord, 0);
+
+            public Dictionary<string, object> Dict(string key) =>
+                values.TryGetValue(key, out object v) ? v as Dictionary<string, object> : null;
 
             public bool Flag(string key)
             {
@@ -269,7 +273,7 @@ namespace Orvyn
             return $"Added box '{name}' ({Fmt(width)} x {Fmt(depth)} x {Fmt(height)} m){group}, top at z={Fmt(WorldBounds(go).max.y)}.";
         }
 
-        static Material NewMaterial(Color color, string name)
+        internal static Material NewMaterial(Color color, string name)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             var material = new Material(shader) { name = "Orvyn_" + name };
