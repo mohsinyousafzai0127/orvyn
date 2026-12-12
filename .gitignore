@@ -16,3 +16,7 @@ exports/
 
 # Windows games built by Orvyn's build_game_exe tool
 games/
+
+# Web UI (React): installed packages and the built page
+web/node_modules/
+web/dist/
