@@ -24,6 +24,7 @@ The project focuses on:
 | Browser | Opens Google in the system browser |
 | Live weather | Geocodes a location and retrieves current temperature, conditions and wind speed from Open-Meteo |
 | Workspace | Lists, reads and writes small text files inside `workspace/` |
+| Your own models | Give Orvyn a folder such as `D:\Models\Parts`: it loads the .blend, .fbx, .obj, .glb, .stl or .ply files into Blender, analyzes them and makes them more realistic (materials, smoothing, rounded edges, daylight). It asks first and never changes the original files. Needs Orvyn Bridge add-on 1.6 or newer |
 | Approval | Requires the user to type `y` or `yes` before creating or overwriting a workspace file |
 | Live trace | Shows tool calls, arguments, results and elapsed time while a request is being processed |
 | Resilience | Retries temporary Gemini API failures with exponential backoff |

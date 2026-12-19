@@ -37,7 +37,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 5, 0),
+    "version": (1, 6, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -48,6 +48,7 @@ HOST = "127.0.0.1"         # local only: other computers cannot connect
 PORT = 9876
 TIMER_INTERVAL = 0.1       # seconds between queue checks on the main thread
 REPLY_TIMEOUT = 15.0       # how long the socket thread waits for the main thread
+SLOW_REPLY_TIMEOUT = 120.0 # the same for loading and improving big models
 MAX_REQUEST_BYTES = 65_536
 MAX_NAME_CHARS = 60        # Blender names can be at most 63 bytes
 MAX_COORD = 1000.0
@@ -634,7 +635,21 @@ def list_objects():
             "size": [round(v, 3) for v in size],
             "parent": obj.parent.name if obj.parent else None,
         })
+        if obj.get("orvyn_kind") == "part" and _model_color(obj) is not None:
+            objects[-1]["color"] = _model_color(obj)   # for Orvyn's preview of loaded models
     return objects
+
+
+def _model_color(obj):
+    """The plain colour of a loaded part's first material, from 0 to 1, or None."""
+    if obj.type != "MESH" or obj.parent is None or "orvyn_source" not in obj.parent:
+        return None
+    material = next((m for m in obj.data.materials if m), None)
+    if material is None:
+        return None
+    shader = _principled(material)
+    color = shader.inputs["Base Color"].default_value if shader else material.diffuse_color
+    return [round(v, 3) for v in color[:3]]
 
 
 def set_color(name, r, g, b):
@@ -829,6 +844,438 @@ def save_scene(path):
     return f"Saved the scene to {path}."
 
 
+# ---------- the user's own models: load, analyze and make realistic ----------
+MODEL_FORMATS = (".blend", ".fbx", ".obj", ".glb", ".gltf", ".stl", ".ply")
+BEVEL_MAX_FACES = 20_000   # bigger meshes keep their edges: a bevel would make Blender slow
+SHARP_ANGLE = 52             # degrees: flatter corners become smooth, so 8-sided columns and tree tops look round
+SUN_STRENGTH = 5.0
+MAX_LAMPS = 40               # real lights placed at the model's own lamps
+SKY_STRENGTH = 0.045         # the sky is very bright by itself; more would wash out the sun's shadows
+COLLIDER_PREFIXES = ("col_", "ucx_", "ubx_", "usp_", "collider")   # invisible helpers of game engines
+
+# How real materials look. words: found in the material's name ("wood_dark" -> wood). The first match wins.
+# roughness 0 = mirror, 1 = dull; bump = surface relief in metres; scale = size of the pattern (bigger = finer);
+# vary = how much lighter and darker the colour gets.
+REAL_MATERIALS = (
+    ("glass", ("glass", "window", "windscreen"), {"roughness": 0.03, "glass": True}),
+    ("metal", ("metal", "steel", "chrome", "iron", "aluminium", "aluminum", "silver", "gold", "brass", "copper",
+               "bronze"), {"roughness": 0.28, "metallic": 1.0, "bump": 0.0004, "scale": 60, "vary": 0.06}),
+    ("wood", ("wood", "oak", "pine", "walnut", "timber", "plank", "parquet"),
+     {"roughness": 0.45, "bump": 0.0015, "scale": 9, "vary": 0.22, "grain": True}),
+    ("stone floor", ("marble", "tile", "tiles", "terrazzo", "terr", "ceramic", "porcelain", "granite", "floor"),
+     {"roughness": 0.22, "bump": 0.0003, "scale": 5, "vary": 0.07}),
+    ("brick", ("brick", "bricks"), {"roughness": 0.9, "bump": 0.004, "scale": 22, "vary": 0.18}),
+    ("concrete", ("concrete", "cement", "asphalt", "road", "stone", "rock", "plinth", "path", "pavement", "sidewalk",
+                  "gravel"), {"roughness": 0.92, "bump": 0.005, "scale": 18, "vary": 0.2}),
+    ("plants", ("grass", "lawn", "leaf", "leaves", "foliage", "tree", "bush", "hedge", "plant"),
+     {"roughness": 0.95, "bump": 0.03, "scale": 14, "vary": 0.45}),
+    ("plaster", ("wall", "walls", "plaster", "ceiling", "trim", "stucco", "band", "roof"),
+     {"roughness": 0.88, "bump": 0.0015, "scale": 30, "vary": 0.08}),
+    ("fabric", ("fabric", "cloth", "carpet", "rug", "sofa", "cushion", "curtain", "leather"),
+     {"roughness": 0.95, "bump": 0.002, "scale": 90, "vary": 0.12}),
+    ("painted", ("frame", "paint", "painted", "door", "plastic", "rubber", "black", "white"),
+     {"roughness": 0.42, "bump": 0.0003, "scale": 40, "vary": 0.04}),
+)
+LIGHT_WORDS = {"light", "lights", "lamp", "bulb", "led", "neon", "tube", "lightbulb", "emission", "glow"}
+OTHER = {"roughness": None, "bump": 0.0005, "scale": 25, "vary": 0.08}   # None = keep the material's own value
+
+
+def _words(name):
+    word, words = "", []
+    for char in str(name).lower() + " ":
+        if char.isalpha():
+            word += char
+        elif word:
+            words.append(word)
+            word = ""
+    return words
+
+
+def classify_material(name):
+    """What a material is, from its name: ('wood', settings), ('light', {...}), ('collider', {}) or ('other', ...)."""
+    words = _words(name)
+    if "collider" in words or "collision" in words:
+        return "collider", {}
+    if words and all(word in LIGHT_WORDS for word in words):   # 'light' glows, 'wood_light' and 'light_blue' do not
+        return "light", {"glow": 4.0}
+    for kind, names, settings in REAL_MATERIALS:
+        if any(word in names for word in words):
+            return kind, settings
+    return "other", OTHER
+
+
+def is_collider(name, material_names=()):
+    return str(name).lower().startswith(COLLIDER_PREFIXES) or (
+        bool(material_names) and all(classify_material(m)[0] == "collider" for m in material_names))
+
+
+def bevel_width(dimensions):
+    """A small rounded edge that fits the object: 2% of its thinnest side, 2 mm to 15 mm. None = too thin to bevel."""
+    thinnest = min(dimensions)
+    return None if thinnest < 0.02 else min(0.015, max(0.002, thinnest * 0.02))
+
+
+def _import_file(path, ext):
+    """Bring the objects of one file into the scene and return them."""
+    if ext == ".blend":   # append: only the objects and what they need. Scripts inside the file are not run.
+        with bpy.data.libraries.load(path, link=False) as (source, target):
+            target.objects = list(source.objects)
+        found = [obj for obj in target.objects if obj is not None]
+        for obj in found:
+            if obj.type in ("CAMERA", "LIGHT"):
+                bpy.data.objects.remove(obj, do_unlink=True)
+        found = [obj for obj in bpy.data.objects if obj in set(_alive(found))]
+        for obj in found:
+            _scene().collection.objects.link(obj)
+        return found
+    before = set(bpy.data.objects)
+    operators = {".fbx": lambda: bpy.ops.import_scene.fbx(filepath=path),
+                 ".glb": lambda: bpy.ops.import_scene.gltf(filepath=path),
+                 ".gltf": lambda: bpy.ops.import_scene.gltf(filepath=path),
+                 ".obj": lambda: bpy.ops.wm.obj_import(filepath=path),
+                 ".stl": lambda: bpy.ops.wm.stl_import(filepath=path),
+                 ".ply": lambda: bpy.ops.wm.ply_import(filepath=path)}
+    operators[ext]()
+    return [obj for obj in bpy.data.objects if obj not in before]
+
+
+def _alive(objects):
+    """Leave out objects that have just been removed (touching those is an error in Blender)."""
+    alive = []
+    for obj in objects:
+        try:
+            obj.name
+        except ReferenceError:
+            continue
+        alive.append(obj)
+    return alive
+
+
+def import_model(path):
+    """Load one model file as a group named after the file. The file itself is only read, never changed.
+
+    Orvyn asks the user for approval BEFORE it sends this command.
+    """
+    path = str(path or "").strip()
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in MODEL_FORMATS:
+        raise CommandError(f"Only these model files can be loaded: {', '.join(MODEL_FORMATS)}.")
+    if path.startswith(("\\\\", "//")) or not os.path.isabs(path) or not os.path.isfile(path):
+        raise CommandError("The file was not found on this computer.")
+    for obj in _scene().objects:
+        if obj.get("orvyn_source") == path:
+            return f"'{obj.name}' is already loaded."
+    stem = os.path.splitext(os.path.basename(path))[0][:MAX_NAME_CHARS - 4].strip() or "model"
+    objects = _import_file(path, ext)
+    if not objects:
+        raise CommandError(f"{os.path.basename(path)} has no objects in it.")
+    group = bpy.data.objects.new(stem, None)   # its place is (0, 0, 0), so parts of one building still fit together
+    group.empty_display_type = "PLAIN_AXES"
+    _scene().collection.objects.link(group)
+    group["orvyn_kind"] = "model"
+    group["orvyn_source"] = path
+    inside = set(objects)
+    for obj in objects:
+        if obj.parent not in inside:
+            obj.parent = group
+        obj["orvyn_kind"] = "part"
+        if is_collider(obj.name, [m.name for m in getattr(obj.data, "materials", None) or [] if m]):
+            obj.hide_render = True
+            obj.hide_set(True)
+    bpy.context.view_layer.update()
+    _show(_model_meshes([group]))
+    size = _top_and_size(group)[1]
+    meshes = sum(obj.type == "MESH" for obj in objects)
+    return (f"Loaded '{group.name}': {meshes} meshes, {_face_count(objects):,} faces, "
+            f"{size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} m.")
+
+
+def _face_count(objects):
+    return sum(len(obj.data.polygons) for obj in objects if obj.type == "MESH")
+
+
+def _model_meshes(objects):
+    """The visible meshes among these objects and their parts (game colliders are left out)."""
+    found = []
+    for top in objects:
+        for obj in [top, *top.children_recursive]:
+            if obj.type == "MESH" and obj not in found and not is_collider(
+                    obj.name, [m.name for m in obj.data.materials if m]):
+                found.append(obj)
+    return found
+
+
+def _targets(name):
+    """The meshes of one object or group, or of the whole scene when name is empty."""
+    meshes = _model_meshes([_find(name)] if name else [o for o in _scene().objects if o.parent is None])
+    if not meshes:
+        raise CommandError("There are no meshes to work on." if not name else f"'{name}' has no meshes.")
+    return meshes
+
+
+def _materials(meshes):
+    found = []
+    for obj in meshes:
+        for material in obj.data.materials:
+            if material is not None and material not in found:
+                found.append(material)
+    return found
+
+
+def _principled(material):
+    tree = getattr(material, "node_tree", None)
+    return next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if tree else None
+
+
+def _missing_images(materials):
+    names = set()
+    for material in materials:
+        for node in (material.node_tree.nodes if material.node_tree else ()):
+            image = getattr(node, "image", None)
+            if image is not None and image.source == "FILE" and not image.packed_file and not os.path.exists(
+                    bpy.path.abspath(image.filepath, library=image.library)):
+                names.add(image.name)
+    return sorted(names)
+
+
+def analyze_models(name=""):
+    """Facts about the models that decide how realistic they look. Changes nothing."""
+    meshes = _targets(name)
+    materials = _materials(meshes)
+    tops = {}
+    for obj in meshes:
+        top = obj
+        while top.parent is not None and not (name and top.name == name):
+            top = top.parent
+        tops.setdefault(top.name, []).append(obj)
+    kinds = {}
+    for material in materials:
+        kinds.setdefault(classify_material(material.name)[0], set()).add(material.name.split(".")[0])
+    return {
+        "models": [{"name": top, "meshes": len(objs), "faces": _face_count(objs),
+                    "size": [round(v, 2) for v in _top_and_size(bpy.data.objects[top])[1]]} for top, objs in tops.items()],
+        "meshes": len(meshes), "faces": _face_count(meshes),
+        "flat": sum(not any(p.use_smooth for p in obj.data.polygons) for obj in meshes),
+        "no_bevel": sum(not any(m.type in ("BEVEL", "SUBSURF") for m in obj.modifiers) for obj in meshes),
+        "no_material": sum(not any(obj.data.materials) for obj in meshes),
+        "materials": {kind: sorted(names)[:8] for kind, names in sorted(kinds.items())},
+        "plain": sum(1 for m in materials if _principled(m) and not _principled(m).inputs["Normal"].is_linked),
+        "material_count": len(materials), "missing_images": _missing_images(materials)[:10],
+        "done": sum(1 for m in materials if m.get("orvyn_real")),
+        "lights": sum(obj.type == "LIGHT" for obj in _scene().objects), "sky": _world_is_set(),
+    }
+
+
+def _world_is_set():
+    world = _scene().world
+    tree = getattr(world, "node_tree", None) if world else None
+    return bool(tree and any(n.type in ("TEX_SKY", "TEX_ENVIRONMENT") for n in tree.nodes))
+
+
+def _make_material_real(material):
+    """Set how shiny a material is and add fine relief and colour variation. Its colour and pictures stay."""
+    kind, look = classify_material(material.name)
+    shader = _principled(material)
+    if shader is None or kind == "collider" or material.get("orvyn_real"):
+        return None
+    tree, inputs = material.node_tree, shader.inputs
+    material["orvyn_real"] = kind
+    if kind == "light":
+        base = inputs["Base Color"].default_value
+        inputs["Emission Color"].default_value = base
+        inputs["Emission Strength"].default_value = look["glow"]
+        return kind
+    if kind == "other" and (inputs["Alpha"].default_value < 0.6 or inputs["Transmission Weight"].default_value > 0.5):
+        kind, look = "glass", REAL_MATERIALS[0][2]
+    if look.get("roughness") is not None and not inputs["Roughness"].is_linked:
+        inputs["Roughness"].default_value = look["roughness"]
+    if look.get("metallic") and not inputs["Metallic"].is_linked:
+        inputs["Metallic"].default_value = look["metallic"]
+    if look.get("glass"):
+        if not inputs["Alpha"].is_linked:
+            inputs["Alpha"].default_value = min(inputs["Alpha"].default_value, 0.35)
+        inputs["Specular IOR Level"].default_value = 1.0
+        return kind
+    if inputs["Normal"].is_linked:   # the artist already made a surface: keep it
+        return kind
+    place = tree.nodes.new("ShaderNodeTexCoord")
+    noise = tree.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = look["scale"]
+    noise.inputs["Detail"].default_value = 6.0
+    if look.get("grain"):   # stretch the pattern along z, so wood gets long fibres
+        stretch = tree.nodes.new("ShaderNodeMapping")
+        stretch.inputs["Scale"].default_value = (4.0, 4.0, 0.35)
+        tree.links.new(place.outputs["Object"], stretch.inputs["Vector"])
+        tree.links.new(stretch.outputs["Vector"], noise.inputs["Vector"])
+    else:
+        tree.links.new(place.outputs["Object"], noise.inputs["Vector"])
+    bump = tree.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.6
+    bump.inputs["Distance"].default_value = look["bump"]
+    tree.links.new(noise.outputs[0], bump.inputs["Height"])
+    tree.links.new(bump.outputs["Normal"], inputs["Normal"])
+    shade = tree.nodes.new("ShaderNodeMapRange")   # noise 0.3 to 0.7 -> darker to full colour
+    shade.inputs["From Min"].default_value, shade.inputs["From Max"].default_value = 0.3, 0.7
+    shade.inputs["To Min"].default_value, shade.inputs["To Max"].default_value = 1.0 - look["vary"], 1.0
+    tree.links.new(noise.outputs[0], shade.inputs["Value"])
+    mix = tree.nodes.new("ShaderNodeVectorMath")
+    mix.operation = "MULTIPLY"
+    color = inputs["Base Color"]
+    if color.is_linked:
+        tree.links.new(color.links[0].from_socket, mix.inputs[0])
+    else:
+        mix.inputs[0].default_value = color.default_value[:3]
+    tree.links.new(shade.outputs["Result"], mix.inputs[1])
+    tree.links.new(mix.outputs["Vector"], color)
+    for index, node in enumerate((place, noise, bump, shade, mix)):   # tidy: a row left of the shader
+        node.location = (shader.location.x - 900 + index * 170, shader.location.y - 420)
+        node.label = "Orvyn"
+    return kind
+
+
+def _make_mesh_real(obj):
+    """Smooth round surfaces, keep sharp corners, and round the edges a little so they catch the light."""
+    mesh, done = obj.data, []
+    if not any(p.use_smooth for p in mesh.polygons):
+        mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+        mesh.set_sharp_from_angle(angle=math.radians(SHARP_ANGLE))
+        mesh.update()
+        done.append("smooth")
+    scale = obj.matrix_world.to_scale()
+    width = bevel_width(obj.dimensions)
+    if (width and len(mesh.polygons) <= BEVEL_MAX_FACES and not str(obj.name).lower().startswith(("sign", "text"))
+            and not any(m.type in ("BEVEL", "SUBSURF", "ARMATURE") for m in obj.modifiers)):
+        bevel = obj.modifiers.new("Orvyn bevel", "BEVEL")
+        bevel.width = width / max(0.001, max(abs(v) for v in scale))
+        bevel.segments = 2
+        bevel.limit_method = "ANGLE"
+        bevel.angle_limit = math.radians(SHARP_ANGLE)
+        bevel.harden_normals = True
+        done.append("bevel")
+    return done
+
+
+def _add_daylight(meshes):
+    """A sun and a sky, unless the scene already has them. Returns what was added."""
+    added, scene = [], _scene()
+    if not any(obj.type == "LIGHT" and obj.data.type == "SUN" for obj in scene.objects):
+        sun = bpy.data.objects.new("Orvyn_Sun", bpy.data.lights.new("Orvyn_Sun", "SUN"))
+        sun.data.energy = SUN_STRENGTH
+        sun.data.angle = math.radians(1.0)          # slightly soft shadows, like the real sun
+        sun.data.color = (1.0, 0.95, 0.87)
+        sun.rotation_euler = (math.radians(48), math.radians(8), math.radians(35))
+        sun.location = (0, 0, max(_top_and_size(obj)[0] for obj in meshes) + 10)
+        scene.collection.objects.link(sun)
+        added.append("sunlight")
+    if not _world_is_set():
+        world = bpy.data.worlds.new("Orvyn Sky")
+        if getattr(world, "node_tree", None) is None:
+            world.use_nodes = True
+        tree = world.node_tree
+        background = next((n for n in tree.nodes if n.type == "BACKGROUND"), None)
+        if background is not None:
+            sky = tree.nodes.new("ShaderNodeTexSky")
+            sky.sun_disc = False                     # the sun lamp already makes the direct light
+            sky.sun_elevation = math.radians(42)
+            sky.sun_rotation = math.radians(145)
+            soften = tree.nodes.new("ShaderNodeHueSaturation")   # less blue, or everything in the shade turns blue
+            soften.inputs["Saturation"].default_value = 0.55
+            tree.links.new(sky.outputs["Color"], soften.inputs["Color"])
+            tree.links.new(soften.outputs["Color"], background.inputs["Color"])
+            background.inputs["Strength"].default_value = SKY_STRENGTH
+            scene.world = world                      # the old world stays in the file
+            added.append("a sky")
+    lamps = _add_lamps(meshes)
+    if lamps:
+        added.append(f"{lamps} lights at the lamps")
+    return added
+
+
+def lamp_spots(points, spacing=4.0, most=MAX_LAMPS):
+    """Where to put real lights: the middle of each cluster of glowing faces, the biggest clusters first."""
+    cells = {}
+    for point in points:
+        cells.setdefault(tuple(math.floor(value / spacing) for value in point), []).append(point)
+    biggest = sorted(cells.values(), key=len, reverse=True)[:most]
+    return [tuple(sum(p[i] for p in cell) / len(cell) for i in range(3)) for cell in biggest]
+
+
+def _add_lamps(meshes):
+    """A warm light at every lamp of the model, because a glowing surface alone lights nothing in EEVEE."""
+    if any(obj.name.startswith("Orvyn_Lamp") for obj in _scene().objects):
+        return 0
+    points = []
+    for obj in meshes:
+        glowing = {i for i, m in enumerate(obj.data.materials) if m and classify_material(m.name)[0] == "light"}
+        if glowing:
+            points += [tuple(obj.matrix_world @ face.center) for face in obj.data.polygons
+                       if face.material_index in glowing]
+    spots = lamp_spots(points)
+    if not spots:
+        return 0
+    lamp = bpy.data.lights.new("Orvyn_Lamp", "POINT")   # one shared light: change it once, all lamps change
+    lamp.energy, lamp.color, lamp.shadow_soft_size = 90.0, (1.0, 0.88, 0.72), 0.3
+    lamp.use_shadow = False                              # many shadows would be slow on a laptop
+    lamp.use_custom_distance, lamp.cutoff_distance = True, 9.0
+    for x, y, z in spots:
+        obj = bpy.data.objects.new("Orvyn_Lamp", lamp)
+        obj.location = (x, y, z - 0.35)
+        obj["orvyn_kind"] = "light"   # so clear_scene removes them together with the models
+        _scene().collection.objects.link(obj)
+    return len(spots)
+
+
+def _viewports():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "VIEW_3D":
+                yield area.spaces.active
+
+
+def _show(meshes):
+    """Move the 3D view back so the whole model is visible (a building does not fit the normal view)."""
+    corners = [corner for obj in meshes for corner in _world_corners(obj)]
+    if not corners:
+        return
+    low = Vector(min(c[i] for c in corners) for i in range(3))
+    high = Vector(max(c[i] for c in corners) for i in range(3))
+    for space in _viewports():
+        view = space.region_3d
+        view.view_location = (low + high) / 2
+        view.view_distance = max(2.0, (high - low).length * 1.1)
+        if view.view_perspective == "CAMERA":
+            view.view_perspective = "PERSP"
+        space.clip_end = max(space.clip_end, (high - low).length * 6)
+
+
+def make_realistic(name="", lighting=True):
+    """Better materials, smooth shading, small bevels and daylight. Orvyn asks the user first; Ctrl+Z undoes it."""
+    meshes = _targets(name)
+    kinds, smooth, bevels, seen = {}, 0, 0, set()
+    for material in _materials(meshes):
+        kind = _make_material_real(material)
+        if kind:
+            kinds[kind] = kinds.get(kind, 0) + 1
+    for obj in meshes:
+        if obj.data.library is not None:   # linked from another file: cannot be changed here
+            continue
+        done = _make_mesh_real(obj)
+        smooth += "smooth" in done and obj.data.name not in seen
+        seen.add(obj.data.name)
+        bevels += "bevel" in done
+    added = _add_daylight(meshes) if str(lighting).lower() not in ("false", "0", "no") else []
+    for space in _viewports():             # Solid view shows no materials, so nothing would seem to change
+        if space.shading.type in ("SOLID", "WIREFRAME"):
+            space.shading.type = "MATERIAL"
+        space.shading.use_scene_lights = space.shading.use_scene_world = True
+    if not (kinds or smooth or bevels or added):
+        return "These models were already improved, so nothing was changed."
+    surfaces = ", ".join(f"{count} {kind}" for kind, count in sorted(kinds.items())) or "none"
+    return (f"Improved {len(meshes)} meshes: materials made realistic: {surfaces}; smooth shading on {smooth} meshes; "
+            f"rounded edges on {bevels}; lighting added: {', '.join(added) or 'none'}. "
+            "Blender now shows the materials. Ctrl+Z in Blender undoes it.")
+
+
 COMMANDS = {
     "ping": ping,
     "add_object": add_object,
@@ -844,8 +1291,12 @@ COMMANDS = {
     "export_model": export_model,
     "clear_scene": clear_scene,
     "save_scene": save_scene,
+    "import_model": import_model,
+    "analyze_models": analyze_models,
+    "make_realistic": make_realistic,
 }
-READ_ONLY = {"ping", "list_objects", "export_model"}
+READ_ONLY = {"ping", "list_objects", "export_model", "analyze_models"}
+SLOW = {"import_model", "make_realistic", "analyze_models"}   # big files may take longer than REPLY_TIMEOUT
 
 
 def _fail(message: str) -> dict:
@@ -953,7 +1404,8 @@ class BridgeServer:
         answer = queue.Queue(maxsize=1)
         self.jobs.put((request, answer))  # the main thread picks this up in process_jobs()
         try:
-            reply = answer.get(timeout=REPLY_TIMEOUT)
+            slow = isinstance(request, dict) and request.get("command") in tuple(SLOW)
+            reply = answer.get(timeout=SLOW_REPLY_TIMEOUT if slow else REPLY_TIMEOUT)
         except queue.Empty:
             reply = _fail("Blender is busy and did not answer in time.")
         self._send(conn, reply)

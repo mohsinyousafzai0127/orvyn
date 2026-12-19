@@ -133,13 +133,20 @@ def describe_objects(objects) -> str:
     """Turn the list from the 3D app into short readable lines."""
     if not objects:
         return "The scene is empty."
+    hidden = {}
+    if len(objects) > 60:   # loaded models can have hundreds of parts: list the groups and count their parts
+        for obj in objects:
+            if obj.get("parent"):
+                hidden[obj["parent"]] = hidden.get(obj["parent"], 0) + 1
+        objects = [obj for obj in objects if not obj.get("parent") and obj.get("kind") != "light"]
     lines = []
     for obj in objects:
         x, y, z = obj.get("location", [0, 0, 0])
         sx, sy, sz = obj.get("size", [0, 0, 0])
         part_of = f", part of {obj['parent']}" if obj.get("parent") else ""
         lines.append(f"{obj.get('name')} ({obj.get('kind')}{part_of}) at x={x:g} y={y:g} z={z:g}, "
-                     f"size {sx:g} x {sy:g} x {sz:g} m, top at z={obj.get('top', 0):g}")
+                     f"size {sx:g} x {sy:g} x {sz:g} m, top at z={obj.get('top', 0):g}"
+                     + (f", {hidden[obj.get('name')]} parts" if obj.get("name") in hidden else ""))
     return "Objects in the scene: " + "; ".join(lines)
 
 

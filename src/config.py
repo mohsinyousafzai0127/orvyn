@@ -57,7 +57,7 @@ UNITY_NOTE = """
 Current 3D app: UNITY (not Blender). Keep using the same directions (x right, y back, z up, z = bottom height);
 Orvyn converts them for Unity. In Unity you can use add_object with cube, sphere, cylinder, capsule or plane,
 add_box, list_objects, set_color, move_object, rotate_object, scale_object, delete_object, clear_scene and
-save_scene. The presets (table, chair, lamp, goblet), cones, add_house, run_blender_script and export_model
+save_scene. The presets (table, chair, lamp, goblet), cones, add_house, run_blender_script, export_model, import_models, analyze_models and make_realistic
 only work in Blender: say so plainly and build the thing from boxes and simple shapes instead.
 
 Games (make_game): when the user asks for a game, design ONE level plan and call make_game once.
