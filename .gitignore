@@ -20,3 +20,7 @@ games/
 # Web UI (React): installed packages and the built page
 web/node_modules/
 web/dist/
+
+# Desktop app: PyInstaller work files and the finished app (build_exe.bat)
+build/
+release/
