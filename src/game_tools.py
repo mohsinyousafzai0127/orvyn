@@ -16,10 +16,10 @@ import time
 
 from langchain_core.tools import tool
 
-from src import approval
-from src.blender.client import get_client
-from src.config import ROOT_DIR, get_3d_app
-from src.scene_tools import COLORS, SCENE_NAME_PATTERN, parse_color, run_command
+from src import approval, unity_setup
+from src.blender.client import client_for
+from src.config import ROOT_DIR
+from src.scene_tools import COLORS, SCENE_NAME_PATTERN, parse_color
 
 MODES = ("gates", "match", "collect")
 OBJECT_TYPES = ("gate", "pad", "tile", "coin", "hazard", "wall", "goal")
@@ -206,7 +206,8 @@ def check_level(plan: dict) -> dict:
 
 @tool
 def make_game(level_json: str) -> str:
-    """Build a small playable game in Unity from a level plan, written as JSON. Unity only.
+    """Build a small playable game in Unity from a level plan, written as JSON. Works in Blender mode too.
+    If Unity is not open, this makes a new Unity project and opens it first (the user picks the folder and approves).
     Plan keys: title, goal (one sentence for the player), mode, colors (1-6 colour names), floor
     {width, length, color} (not in match mode), player {x, y, color}, objects [...], and optional lives,
     time_limit (s), coins_to_win, round_time (s), rounds_to_win, number_keys (true: keys 1-6 change colour).
@@ -218,9 +219,6 @@ def make_game(level_json: str) -> str:
     wall {x, y, width, depth, height, color}, goal {x, y}.
     Coordinates in metres: x right, y forward; the floor is centred on 0, 0. The reply says how to play.
     If the reply lists problems, fix the plan and call make_game again."""
-    if get_3d_app() != "unity":
-        return ("ERROR: make_game only works in Unity. Start Orvyn with ORVYN_3D_APP=unity and open the "
-                "Unity project with the Orvyn Bridge.")
     try:
         plan = json.loads(level_json)
     except (TypeError, ValueError) as exc:
@@ -229,7 +227,10 @@ def make_game(level_json: str) -> str:
         level = check_level(plan)
     except LevelError as exc:
         return f"ERROR: {exc}"
-    return run_command("build_game", level=level)
+    reply, made = unity_setup.send_to_open_unity(level["title"], "build_game", level=level)
+    if not reply.get("ok"):
+        return f"ERROR: {reply.get('error')}"
+    return f"{made} {reply.get('result')}".strip()
 
 
 def game_exe_path(name: str):
@@ -248,7 +249,7 @@ def game_exe_path(name: str):
 
 
 def _ask_status():
-    reply = get_client().send("build_status")
+    reply = client_for("unity").send("build_status")
     return reply.get("result") if reply.get("ok") and isinstance(reply.get("result"), dict) else None
 
 
@@ -261,18 +262,16 @@ def build_game_exe(name: str, title: str = "") -> str:
     """Build the game that is in Unity now (made with make_game) as a Windows .exe that runs without Unity.
     name: a simple name such as 'chameleon_gate'; the game goes to games/<name>/<name>.exe.
     title: the window title (use the game's title). Building takes 1 to 3 minutes; Unity is busy meanwhile.
-    Replacing an existing build needs the user's approval. Unity only."""
-    if get_3d_app() != "unity":
-        return "ERROR: build_game_exe only works in Unity (ORVYN_3D_APP=unity)."
+    Replacing an existing build needs the user's approval. Unity must be open."""
     try:
         path = game_exe_path(name)
     except ValueError as exc:
         return f"ERROR: {exc}"
     if path.exists() and not approval.request_approval(f"Orvyn wants to REPLACE the built game {_relative(path)}."):
         return "ERROR: The user did not approve replacing the game, so nothing was built."
-    started = run_command("build_exe", path=str(path), title=(title or "").strip()[:60])
-    if started.startswith("ERROR:"):
-        return started
+    started = client_for("unity").send("build_exe", path=str(path), title=(title or "").strip()[:60])
+    if not started.get("ok"):
+        return f"ERROR: {started.get('error')}"
     began = time.monotonic()
     last_answer = began
     while time.monotonic() - began < MAX_BUILD_SECONDS:

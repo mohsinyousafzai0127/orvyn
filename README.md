@@ -26,7 +26,8 @@ The project focuses on:
 | Workspace | Lists, reads and writes small text files inside `workspace/` |
 | Your own models | Give Orvyn a folder such as `D:\Models\Parts`: it loads the .blend, .fbx, .obj, .glb, .stl or .ply files into Blender, analyzes them and makes them more realistic (materials, smoothing, rounded edges, daylight). It asks first and never changes the original files. Needs Orvyn Bridge add-on 1.6 or newer |
 | Image to 3D scene | Attach a photo or sketch with **Reference image** and press Send: Gemini plans the scene, you approve it once, and Orvyn rebuilds it in Blender from simple coloured shapes that you can change by name |
-| Blender to Unity | **Send to Unity** puts a Blender model into the Unity game as the player or as an obstacle, and builds a small starter game when there is none. Needs Blender and Unity open, Orvyn Bridge add-on 1.7 or newer, and the current `unity_bridge/Editor` and `unity_bridge/GameKit` folders in the Unity project's Assets |
+| Blender to Unity | **Send to Unity** puts a Blender model into the Unity game as the player or as an obstacle, and builds a small starter game when there is none. Needs Blender with the Orvyn Bridge add-on 1.7 or newer; Unity is opened by Orvyn when it is closed |
+| Automatic Unity setup | Ask for a Unity game while Unity is closed: you choose a folder and approve, and Orvyn creates the project with the newest Unity editor that Unity Hub installed, adds the bridge and Game Kit, opens it, builds the game and the Windows .exe. Needs a Unity editor with Windows Build Support and a signed-in Unity Hub (the free Personal licence is enough) |
 | Approval | Requires the user to type `y` or `yes` before creating or overwriting a workspace file |
 | Live trace | Shows tool calls, arguments, results and elapsed time while a request is being processed |
 | Resilience | Retries temporary Gemini API failures with exponential backoff |

@@ -51,7 +51,7 @@ export default function UnityDialog({ objects, start, onRun, onClose }) {
             </label>
           </>
         )}
-        <p className="muted small">Blender and Unity must both be open with the Orvyn Bridge. If Unity has no game yet, Orvyn builds a small one first.</p>
+        <p className="muted small">If Unity is closed, Orvyn makes a project and opens it: you only choose the folder. If there is no game yet, Orvyn builds a small one first.</p>
         <div className="buttons end">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
         </div>

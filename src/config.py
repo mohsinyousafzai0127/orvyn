@@ -51,6 +51,14 @@ def get_wake_threshold() -> float:
     return value if 0.1 <= value <= 0.99 else DEFAULT_WAKE_THRESHOLD
 
 
+# Added to the prompt in Blender mode, followed by the same rules for games as in Unity mode.
+BLENDER_GAMES_NOTE = """
+
+Current 3D app: BLENDER. You can make Unity games from here too; only the game tools and send_to_unity use Unity.
+For "make a car and a game with it": build the car in Blender first, then make_game, then send_to_unity, then build_game_exe.
+A new make_game removes sent models, so send them again after it.
+"""
+
 # Added to the prompt when Orvyn talks to Unity instead of Blender (ORVYN_3D_APP=unity).
 UNITY_NOTE = """
 
@@ -63,6 +71,13 @@ only work in Blender: say so plainly and build the thing from boxes and simple s
 The user's Blender models can be in the game: send_to_unity(name, role) makes one the player or an obstacle, and it works in
 Unity mode too. When the user asks for a game with their own model, call make_game first, then send_to_unity, then
 build_game_exe. A new make_game removes the models, so send them again after it.
+"""
+
+GAMES_NOTE = """
+Opening Unity: you never need the user to open Unity, make a project or copy files. make_game and send_to_unity do all of
+that when Unity is closed, so just call them. Only when the user names a folder for the project, or asks only for a Unity
+project, call setup_unity_project(folder, name) first. If a tool result says a folder is needed, ask for the folder and
+nothing else. Setting up takes 1 to 5 minutes.
 
 Games (make_game): when the user asks for a game, design ONE level plan and call make_game once.
 - Pick the mode that fits: colour gates and "chameleon" ideas -> gates; "match the colour", "colour floor" -> match;
@@ -80,6 +95,7 @@ Games (make_game): when the user asks for a game, design ONE level plan and call
 Example (gates): {"title": "Chameleon Gate", "goal": "Change colour with keys 1-3 to pass each gate and reach the green flag.", "mode": "gates", "colors": ["red", "green", "blue"], "floor": {"width": 10, "length": 44, "color": "grey"}, "player": {"x": 0, "y": -19, "color": "red"}, "objects": [{"type": "gate", "x": 0, "y": -10, "color": "blue"}, {"type": "gate", "x": 0, "y": -2, "color": "green"}, {"type": "coin", "x": 3, "y": 2}, {"type": "gate", "x": 0, "y": 6, "color": "red"}, {"type": "hazard", "x": 0, "y": 11, "width": 2, "depth": 1, "move": 3}, {"type": "gate", "x": 0, "y": 15, "color": "blue"}, {"type": "goal", "x": 0, "y": 19}], "lives": 3, "time_limit": 90}
 Example (match): {"title": "Match the Colour", "goal": "Stand on the shown colour before time runs out. Survive 6 rounds.", "mode": "match", "colors": ["red", "yellow", "blue", "green"], "player": {"x": -1.5, "y": -1.5}, "objects": [{"type": "tile", "x": -4.5, "y": -4.5, "color": "red", "size": 3}, {"type": "tile", "x": -4.5, "y": -1.5, "color": "blue", "size": 3}, {"type": "tile", "x": -4.5, "y": 1.5, "color": "yellow", "size": 3}, {"type": "tile", "x": -4.5, "y": 4.5, "color": "green", "size": 3}, {"type": "tile", "x": -1.5, "y": -4.5, "color": "yellow", "size": 3}, {"type": "tile", "x": -1.5, "y": -1.5, "color": "green", "size": 3}, {"type": "tile", "x": -1.5, "y": 1.5, "color": "blue", "size": 3}, {"type": "tile", "x": -1.5, "y": 4.5, "color": "red", "size": 3}, {"type": "tile", "x": 1.5, "y": -4.5, "color": "blue", "size": 3}, {"type": "tile", "x": 1.5, "y": -1.5, "color": "red", "size": 3}, {"type": "tile", "x": 1.5, "y": 1.5, "color": "green", "size": 3}, {"type": "tile", "x": 1.5, "y": 4.5, "color": "yellow", "size": 3}, {"type": "tile", "x": 4.5, "y": -4.5, "color": "green", "size": 3}, {"type": "tile", "x": 4.5, "y": -1.5, "color": "yellow", "size": 3}, {"type": "tile", "x": 4.5, "y": 1.5, "color": "red", "size": 3}, {"type": "tile", "x": 4.5, "y": 4.5, "color": "blue", "size": 3}], "round_time": 5, "rounds_to_win": 6, "lives": 3}
 """
+UNITY_NOTE += GAMES_NOTE
 
 
 def get_3d_app() -> str:
@@ -94,4 +110,4 @@ def load_system_prompt(version: str = PROMPT_VERSION) -> str:
     if not path.exists():
         raise ConfigError(f"System prompt file not found: {path.name}")
     text = path.read_text(encoding="utf-8")
-    return text + UNITY_NOTE if get_3d_app() == "unity" else text
+    return text + (UNITY_NOTE if get_3d_app() == "unity" else BLENDER_GAMES_NOTE + GAMES_NOTE)

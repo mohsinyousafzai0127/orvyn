@@ -1,6 +1,6 @@
 """Blender to Unity in one step: send_to_unity puts a Blender model into the Unity game.
 
-Blender and Unity are both open and each has its own bridge, so this tool talks to both of them, no matter
+Blender and Unity each have their own bridge, so this tool talks to both of them, no matter
 which one Orvyn is building in right now:
     Blender  --export .fbx-->  exports/to_unity/  --place_model-->  Unity (the player or an obstacle)
 If Unity has no game yet, a small starter game is built first, so the model can be played right away.
@@ -9,9 +9,8 @@ import re
 
 from langchain_core.tools import tool
 
-from src import approval, scene_tools
-from src.blender.client import APPS, SceneClient, get_client, get_port
-from src.config import get_3d_app
+from src import approval, scene_tools, unity_setup
+from src.blender.client import client_for
 from src.game_tools import check_level
 
 ROLES = ("player", "obstacle")
@@ -28,13 +27,6 @@ STARTER_LEVEL = {
     + [{"type": "goal", "x": 0, "y": 17}],
     "coins_to_win": 6, "lives": 3,
 }
-
-
-def client_for(app: str):
-    """The shared client when Orvyn is already using this app, or else a second connection."""
-    if get_3d_app() == app:
-        return get_client()
-    return SceneClient(port=get_port(app), app_name=APPS[app]["name"])
 
 
 def pick_model(objects: list, name: str):
@@ -100,8 +92,8 @@ def obstacle_args(objects: list, size: list, dangerous: bool, move: float) -> di
 @tool
 def send_to_unity(name: str = "", role: str = "player", dangerous: bool = True, move: float = 0.0,
                   turn: float = 0.0) -> str:
-    """Send a model from Blender straight into the Unity game, as the player or as an obstacle. Needs Blender AND
-    Unity open, each with its Orvyn Bridge. Works whichever of the two Orvyn is using now.
+    """Send a model from Blender straight into the Unity game, as the player or as an obstacle. Needs Blender
+    open. If Unity is closed, a new Unity project is made and opened first. Works in Blender and Unity mode.
     name: the Blender object or group, such as 'car' (may be empty when there is only one model).
     role: 'player' (the model replaces the look of the player) or 'obstacle' (it stands in the player's way).
     dangerous: an obstacle costs a life when touched; False makes it a solid block instead. move: metres an
@@ -118,7 +110,7 @@ def send_to_unity(name: str = "", role: str = "player", dangerous: bool = True, 
     model = pick_model(reply.get("result") or [], (name or "").strip())
     if isinstance(model, str):
         return model
-    reply = unity.send("ping")       # check Unity before doing any work
+    reply, opened = unity_setup.send_to_open_unity(STARTER_LEVEL["title"], "ping")   # opens Unity when it is closed
     if not reply.get("ok"):
         return f"ERROR: {reply.get('error')}"
 
@@ -156,7 +148,7 @@ def send_to_unity(name: str = "", role: str = "player", dangerous: bool = True, 
             break
     if not reply.get("ok"):
         return OLD_BRIDGE if "Unknown command" in error else f"ERROR: {error}"
-    return (f"{reply.get('result')}{starter} Press Play in Unity (Ctrl+P) to try it: WASD or arrows move, "
+    return (f"{opened} {reply.get('result')}{starter}".strip() + " Press Play in Unity (Ctrl+P) to try it: WASD or arrows move, "
             "Space jumps, R restarts.")
 
 

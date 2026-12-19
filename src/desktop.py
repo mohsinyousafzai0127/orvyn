@@ -165,10 +165,18 @@ def main() -> int:
     import webview
     from src.errors import setup_logging
     setup_logging()
+    from src import unity_setup
     server = LocalServer()
     window = webview.create_window(TITLE, html=LOADING_PAGE, width=1440, height=900, min_size=(900, 620),
                                    background_color="#0a0817", text_select=True)
     window.events.closing += lambda: may_close(server)
+
+    def pick_folder():
+        """The normal Windows folder window, for "where should the Unity project be saved?"."""
+        chosen = window.create_file_dialog(webview.FileDialog.FOLDER)
+        return chosen[0] if chosen else None
+
+    unity_setup.set_folder_picker(pick_folder)
 
     def load_page() -> None:
         server.start()

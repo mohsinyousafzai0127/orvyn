@@ -134,6 +134,13 @@ def get_client() -> SceneClient:
     return _client
 
 
+def client_for(app: str):
+    """The shared client when Orvyn is already using this app, or else a second connection."""
+    if get_app() == app:
+        return get_client()
+    return SceneClient(port=get_port(app), app_name=APPS[app]["name"])
+
+
 def set_client(client) -> None:
     """Replace the shared client (used by tests, and later to switch to Unity)."""
     global _client
