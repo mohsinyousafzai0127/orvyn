@@ -98,7 +98,8 @@ def test_replacing_a_sent_model_needs_approval(apps):
     assert "REPLACE the model 'car'" in asked[0] and apps["unity"].calls("place_model")[-1]["overwrite"] is True
 
 
-def test_unity_is_checked_before_anything_is_exported(apps):
+def test_unity_is_checked_before_anything_is_exported(apps, monkeypatch):
+    monkeypatch.setattr(unity_setup, "find_editor", lambda version="": ROOT_DIR / "Unity.exe")   # also without Unity
     apps["unity"].replies["ping"] = bad("Unity is not connected.")
     assert send() == unity_setup.ASK_FOLDER      # no folder window here, so Orvyn asks for the folder in the chat
     assert not apps["blender"].calls("export_model")
