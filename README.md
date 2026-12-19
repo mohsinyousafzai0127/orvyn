@@ -2,151 +2,180 @@
 
 [![Tests](https://github.com/mohsinyousafzai0127/orvyn/actions/workflows/tests.yml/badge.svg)](https://github.com/mohsinyousafzai0127/orvyn/actions/workflows/tests.yml)
 
-Orvyn is a console-based AI desktop assistant for Windows built as a Software Engineering semester project. Users enter requests in natural language, Google Gemini decides whether a tool is needed, and only explicitly allowed tools are available.
+Orvyn is an AI desktop assistant for Windows that turns plain sentences into 3D models and small games. You write or say what you want; Google Gemini decides which tool is needed; Orvyn builds it in **Blender** or **Unity** and asks you before anything risky. It is a Software Engineering semester project.
 
-The project focuses on:
+![Orvyn Studio: one sentence made a car in Blender and a Unity game with it](docs/images/studio_car_game.png)
 
-- Conversational interaction with Google Gemini
-- Controlled Windows app launching
-- Live weather lookup through Open-Meteo
-- Sandboxed workspace file operations
-- Human approval before file writes
-- Prompt-injection resistance and friendly error handling
-- Voice mode with a "Hey Orvyn" wake word, speech input, spoken answers and spoken approvals
-- Automated unit testing, live testing and prompt evaluation
+*One request, "make a red car and then make a unity coin game where I play as the car", and the steps Orvyn took.*
+
+**Contents:** [Features](#features) · [Requirements](#requirements) · [Quick start](#quick-start) · [Run Orvyn](#run-orvyn) · [Connect Blender](#connect-blender) · [Connect Unity](#connect-unity) · [Using Orvyn](#using-orvyn) · [Build the .exe](#build-the-windows-app-exe) · [Voice mode](#voice-mode) · [Settings](#settings) · [Safety](#safety-and-security) · [Architecture](#architecture) · [Testing](#testing) · [Troubleshooting](#troubleshooting) · [Team](#team-and-workflow)
 
 ## Features
 
-| Area | What Orvyn does |
+### 3D and games
+
+| Feature | What Orvyn does |
 |---|---|
-| Conversation | Keeps conversation history and uses a Gemini model to answer requests |
-| Windows apps | Opens Calculator, Notepad, Paint, File Explorer or Task Manager |
-| Browser | Opens Google in the system browser |
-| Live weather | Geocodes a location and retrieves current temperature, conditions and wind speed from Open-Meteo |
-| Workspace | Lists, reads and writes small text files inside `workspace/` |
-| Your own models | Give Orvyn a folder such as `D:\Models\Parts`: it loads the .blend, .fbx, .obj, .glb, .stl or .ply files into Blender, analyzes them and makes them more realistic (materials, smoothing, rounded edges, daylight). It asks first and never changes the original files. Needs Orvyn Bridge add-on 1.6 or newer |
-| Image to 3D scene | Attach a photo or sketch with **Reference image** and press Send: Gemini plans the scene, you approve it once, and Orvyn rebuilds it in Blender from simple coloured shapes that you can change by name |
-| Blender to Unity | **Send to Unity** puts a Blender model into the Unity game as the player or as an obstacle, and builds a small starter game when there is none. Needs Blender with the Orvyn Bridge add-on 1.7 or newer; Unity is opened by Orvyn when it is closed |
-| Automatic Unity setup | Ask for a Unity game while Unity is closed: you choose a folder and approve, and Orvyn creates the project with the newest Unity editor that Unity Hub installed, adds the bridge and Game Kit, opens it, builds the game and the Windows .exe. Needs a Unity editor with Windows Build Support and a signed-in Unity Hub (the free Personal licence is enough) |
-| Approval | Requires the user to type `y` or `yes` before creating or overwriting a workspace file |
-| Live trace | Shows tool calls, arguments, results and elapsed time while a request is being processed |
-| Resilience | Retries temporary Gemini API failures with exponential backoff |
-| Prompt versions | Loads `prompts/system_v1.md` or `prompts/system_v2.md` |
-| Evaluation | Runs 17 prompt cases covering normal, tool, unsupported, hallucination, injection and workspace behavior |
-| Launcher | Provides a Windows `orvyn.bat` launcher |
-| Two modes | Text console (`python -m src.main`) and voice mode (`python -m src.main --voice` or `/voice`); both share the same agent, tools and safety rules |
-| Voice mode | Wake word, speech-to-text and spoken replies (see [Voice Mode](#voice-mode)) |
-| Wake word | Custom `models/hey_orvyn.onnx` model detects "Hey Orvyn" through openWakeWord |
-| Voice approval | File writes are approved by a spoken "yes"; anything unclear is refused |
-| Continuous integration | Runs tests with GitHub Actions for pushes and pull requests |
+| Build in Blender | Makes shapes, ready-made furniture, whole houses and custom models (through a short script you approve), then colours, moves, rotates, scales, saves and exports them |
+| Your own models | Loads `.blend`, `.fbx`, `.obj`, `.glb`, `.gltf`, `.stl` and `.ply` files from a folder you name. The original files are only read, never changed |
+| Analyze models | Reports size, face count, shading, edges, materials and missing textures |
+| Make realistic | Gives models real-looking materials, smooth shading, rounded edges and daylight in one step |
+| Image to 3D | Rebuilds an attached photo or sketch as a scene of simple, named, coloured shapes |
+| Unity games | Builds a small playable game from a description: colour gates, match the colour, or coin collecting |
+| Automatic Unity setup | When Unity is closed, creates the project, adds the Orvyn files and opens it. You only choose the folder and approve |
+| Send to Unity | Puts a Blender model into the Unity game as the player or as an obstacle |
+| Game as `.exe` | Builds the game as a Windows program that runs without Unity, and starts it for you |
+
+### Assistant
+
+| Feature | What Orvyn does |
+|---|---|
+| Orvyn Studio | Desktop window with chat, live 3D preview, object list, game builder, exports, activity log and recent chats |
+| Conversation | Remembers the conversation and shows every tool call with its result and time |
+| Voice | "Hey Orvyn" wake word in the console, a microphone button in the Studio, spoken replies |
+| Windows apps | Opens Calculator, Notepad, Paint, File Explorer, Task Manager or the browser |
+| Weather | Current weather for any city, from Open-Meteo |
+| Workspace files | Lists, reads and writes small text files inside `workspace/` |
+| Approval | Asks you before risky steps. Without a clear yes, nothing happens |
 
 ## Requirements
 
-- Windows 10 or 11
-- Python 3.11 or newer
-- Google Gemini API key
-- Internet connection for Gemini and live weather
-- Voice mode only: a microphone and speakers, plus the packages in `requirements-voice.txt`
+| You need | For |
+|---|---|
+| Windows 10 or 11, Python 3.11 or newer | Everything |
+| A Google Gemini API key ([get one here](https://aistudio.google.com/apikey)) and internet | Everything |
+| [Node.js](https://nodejs.org) LTS (20.19+ or 22.12+) | Building the Studio page once, from the source code |
+| [Blender](https://www.blender.org/download/) 4.2 or newer | 3D models |
+| Unity Hub, signed in (the free Personal licence is enough), and a Unity editor with **Windows Build Support** | Games |
+| A microphone and speakers | Voice |
 
-The GitHub Actions test environment uses Python 3.12.
+Blender and Unity are optional: chat, weather, apps and workspace files work without them. Orvyn was tested with Blender 5.2 and Unity 2022.3, and its Unity code is written for Unity 6 as well.
 
-## Quick Start
+## Quick start
 
 ```powershell
 git clone https://github.com/mohsinyousafzai0127/orvyn.git
 cd orvyn
 
 python -m venv .venv
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
-.\.venv\Scripts\Activate.ps1
-
-python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 copy .env.example .env
 ```
 
-Open `.env` and set:
+Open `.env` and put in your key:
 
 ```dotenv
 GOOGLE_API_KEY=your-real-api-key
 ORVYN_MODEL=gemini-3.5-flash-lite
 ```
 
-You can obtain a Gemini API key from <https://aistudio.google.com/apikey>.
+Then double-click `orvyn_web.bat`. The first start builds the page, which takes about a minute, and opens Orvyn Studio in your browser. After that, `orvyn_app.bat` opens it in its own window.
 
-Never commit `.env`, API keys or generated workspace files.
+Never commit `.env` or share your API key.
 
 ## Run Orvyn
 
-From an activated virtual environment:
-
-```powershell
-python -m src.main
-```
-
-Command Prompt:
-
-```bat
-.venv\Scripts\activate.bat
-python -m src.main
-```
-
-PowerShell:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python -m src.main
-```
-
-The easiest Windows option is to double-click `orvyn.bat`. It opens the virtual environment and starts Orvyn in the text console.
-
-### Text or voice
-
-Orvyn has two ways to talk to it. The text console is the default and needs only `requirements.txt`; voice mode needs the extra packages in `requirements-voice.txt` (see [Voice Mode](#voice-mode)).
-
-| What you want | Command | Windows launcher |
+| What you want | Double-click | Command |
 |---|---|---|
-| Text console | `python -m src.main` | `orvyn.bat` |
-| Start in voice mode | `python -m src.main --voice` (or `python voice_main.py`) | `orvyn_voice.bat` |
-| Switch to voice from the text console | type `/voice`; say "goodbye" to return | |
+| Orvyn Studio in its own window | `orvyn_app.bat` | `python -m src.desktop` |
+| Orvyn Studio in the browser | `orvyn_web.bat` | `python -m src.web_server` |
+| Text console | `orvyn.bat` | `python -m src.main` |
+| Voice console | `orvyn_voice.bat` | `python -m src.main --voice` |
 
-When you switch from text to voice with `/voice`, the conversation continues where it was.
+Run the commands from an activated virtual environment:
 
-### Desktop app
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
+```
 
-| What you want | Windows launcher |
+All four use the same agent, tools and safety rules. The desktop window also needs the packages in `requirements-desktop.txt`; `orvyn_app.bat` installs them when they are missing.
+
+## Connect Blender
+
+Do this once:
+
+1. In Blender, open **Edit > Preferences > Add-ons > Install from Disk** and choose `blender_addon/orvyn_bridge.py`.
+2. Turn on **Orvyn Bridge**. It starts listening by itself.
+3. Orvyn Studio now shows "Blender connected". In Blender, press **N** in the 3D view and open the **Orvyn** tab to start or stop the bridge.
+
+After you update Orvyn, install the add-on again. The current version is 1.7.
+
+## Connect Unity
+
+**Automatic (recommended).** Keep Unity Hub installed and signed in, then ask Orvyn for a game. If no Unity project is open, Orvyn:
+
+1. asks you for a folder and for your approval,
+2. creates a project with the newest Unity editor that Unity Hub installed,
+3. adds the Orvyn Bridge and the Game Kit,
+4. starts Unity Hub and opens the project. The first start can take several minutes,
+5. continues with your request.
+
+If you choose a folder that already is a Unity project, Orvyn opens it as it is and only adds or updates its own files.
+
+**By hand.** Copy `unity_bridge/Editor` and `unity_bridge/GameKit` into the `Assets` folder of your own project and open it in Unity.
+
+## Using Orvyn
+
+### Example requests
+
+```text
+Add a red table and a chair next to it
+Build a small house with a blue roof
+Load my models from D:\Models\Parts, analyze them and make them realistic
+Make a Chameleon Gate game with red, green and blue gates
+Make a red car and then make a Unity coin game where I play as the car
+Build the game as an exe
+What is the weather in Lahore?
+Compare the weather in Rawalpindi and Lahore and save a summary to weather.txt
+```
+
+### Image to 3D
+
+Press **Reference image**, choose a photo or sketch, and press **Send**. Orvyn plans the scene and asks once before building it. Every part gets a name, so you can continue with "make the roof blue". The result is a simple version of the picture, not an exact copy.
+
+![A sketch of a house, tree and car, and the 3D scene Orvyn made from it](docs/images/image_to_3d.png)
+
+### From Blender to a game
+
+Press **Send to Unity** and choose whether the model is the player or an obstacle. If there is no game yet, Orvyn makes a small starter game. Making a new game removes sent models, so send them again afterwards.
+
+![The finished game, with the car from Blender as the player](docs/images/unity_game.png)
+
+Games use WASD or the arrow keys, Space to jump and R to restart.
+
+### Where your files go
+
+| Folder | Contents |
 |---|---|
-| Orvyn Studio in its own window, from the source code | `orvyn_app.bat` |
-| Build the Windows app | `build_exe.bat` |
+| `scenes/` | Saved Blender scenes |
+| `exports/` | Exported models (`.fbx`, `.obj`, `.glb`) |
+| `games/` | Games built as Windows programs |
+| `workspace/` | Text files Orvyn may read and write |
+| `logs/` | Log files for finding problems |
 
-The finished app is the whole folder `release\Orvyn Studio`; start `Orvyn Studio.exe` inside it. To share it, zip the folder **without** its `.env` file, because that file holds your Gemini API key. On the first start without a key, the app opens its settings file so the user can paste their own. Exports, scenes, games and logs are saved next to the `.exe`, and building again keeps them.
+They are created next to the program when needed, and Git ignores them.
 
-The "Hey Orvyn" wake word is only in the console version; the app has a microphone button.
-
-## Console Commands
+### Console commands
 
 | Command | Action |
 |---|---|
 | `/help` | Show available commands |
 | `/tools` | List registered tools |
 | `/clear` | Clear conversation history |
-| `/voice` | Switch to voice mode; say "goodbye" to come back to the text console |
+| `/voice` | Switch to voice mode; say "goodbye" to come back |
 | `/exit`, `exit`, `quit` | Exit Orvyn |
 
-Example requests:
+## Build the Windows app (.exe)
 
-```text
-Open Notepad
-Open the calculator
-What is the weather in Lahore?
-Compare the weather in Rawalpindi and Lahore
-List my files
-Read weather.txt
-Compare the weather in Rawalpindi and Lahore and save a summary to weather.txt
-```
+Double-click `build_exe.bat`. It installs what it needs, builds the app in a few minutes and opens the folder `release\Orvyn Studio`. Start `Orvyn Studio.exe` inside it.
 
-The last example asks for two weather lookups followed by a workspace write. Orvyn displays the approval prompt before saving the file.
+- **To share it,** zip the whole folder **without** its `.env` file, because that file holds your API key.
+- **On the first start without a key,** the app opens its settings file so the user can paste their own.
+- **Building again** replaces only the program. Your settings, exports, scenes and games stay.
+- The "Hey Orvyn" wake word is only in the console version; the app has a microphone button.
 
-## Voice Mode
+## Voice mode
 
 Voice mode is an optional layer around the same agent. The text console (`python -m src.main`) is unchanged and stays the default, and the tools, allowlist, workspace sandbox and approval rules are the same in both modes. If the voice packages are not installed, the text console still works and `/voice` explains what to install.
 
@@ -205,187 +234,158 @@ If something does not work, see [docs/voice_troubleshooting.md](docs/voice_troub
 
 To train a different wake word, edit `TARGET_PHRASES` and `MODEL_NAME` in the notebook, run it on a GPU runtime, and place the downloaded `.onnx` file in `models/`.
 
+## Settings
+
+Put these in `.env`. Only the API key is required.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `GOOGLE_API_KEY` | none | Your Gemini API key |
+| `ORVYN_MODEL` | `gemini-3.5-flash-lite` | Gemini model |
+| `ORVYN_PROMPT_VERSION` | `v3` | System prompt from `prompts/` (`v1`, `v2` or `v3`) |
+| `ORVYN_3D_APP` | `blender` | 3D app at the start: `blender` or `unity`. The Studio also has a switch for it |
+| `ORVYN_ALLOW_SCRIPTS` | `1` | `0` switches custom Blender scripts off |
+| `ORVYN_WEB_PORT` | `8765` | Port of the Studio page |
+| `ORVYN_WAKE_THRESHOLD` | `0.60` | Wake-word score, from 0.1 to 0.99 |
+
 ## Safety and Security
 
-- The agent only receives the tools registered in `TOOLS`; it cannot run arbitrary shell commands.
-- App names are matched against a fixed allowlist.
-- Workspace paths must resolve inside `workspace/`.
-- Absolute paths, drive letters, `..`, `~`, `:` and symlinks outside the workspace are rejected.
-- Workspace files are limited to `.txt`, `.md`, `.csv` and `.json`.
-- Workspace reads and writes are limited to 20,000 characters; writes also require approval.
-- Reserved Windows filenames such as `CON`, `PRN`, `COM1` and `LPT1` are rejected.
-- If no approver is registered, file writes are denied by default.
-- Tool failures return `ERROR:` text instead of raising exceptions.
-- Prompt text, file text and tool output are treated as untrusted data rather than instructions.
-- Empty or messages longer than 2,000 characters are rejected.
-- The API key is read from the local `.env` file.
+**Orvyn asks first** before it:
+
+- writes a workspace file,
+- loads your own models, or changes their look with Make realistic,
+- builds a scene from a picture,
+- runs a custom Blender script,
+- deletes an object or clears the Blender scene,
+- replaces a saved scene, an export, a built game or a model in Unity,
+- creates or opens a Unity project.
+
+**Other rules:**
+
+- The agent can only use the tools registered in `TOOLS`. It cannot run shell commands.
+- If nothing can ask the user, the answer is no.
+- App names are matched against a fixed list.
+- Workspace paths must stay inside `workspace/`. Absolute paths, drive letters, `..`, `~`, reserved Windows names and links to other places are rejected.
+- Workspace files are limited to `.txt`, `.md`, `.csv` and `.json`, with at most 20,000 characters.
+- Your own models are only loaded from a full local path. Network paths are refused.
+- Orvyn talks to Blender and Unity only on this computer (`127.0.0.1`).
+- Tool failures return an `ERROR:` text, so Gemini can report them honestly.
+- Prompt text, file text and tool output are treated as data, not as instructions.
+- Messages that are empty or longer than 2,000 characters are rejected.
 
 ## Architecture
 
-The main components are:
-
-```text
-main.py / ui.py
-    -> CLI input, commands, Rich console and approval prompt
-
-agent.py
-    -> conversation history, Gemini model and streaming tool trace
-
-tools.py
-    -> open_app and get_weather allowlisted tools
-
-workspace.py
-    -> list_files, read_file and write_file sandbox
-
-approval.py
-    -> default-deny user approval gate
-
-resilience.py
-    -> retry with exponential backoff
-
-errors.py
-    -> friendly errors and logging
-
-config.py
-    -> environment variables, model selection and prompt loading
-
-modes.py
-    -> start-up option: text console (default) or --voice
-
-voice_main.py / voice/
-    -> optional voice mode: wake word, speech-to-text, text-to-speech, spoken approval,
-       and session.py, which main.py and voice_main.py both call
+```mermaid
+flowchart LR
+    U[User] <--> S["Orvyn Studio<br/>React page in a window"]
+    U <--> C["Console and voice"]
+    S <--> W["web_server.py<br/>FastAPI, WebSocket"]
+    W --> A["agent.py"]
+    C --> A
+    A <--> G["Google Gemini"]
+    A --> T["Tools"]
+    T --> P{"approval.py<br/>risky steps"}
+    P -. asks .-> U
+    T <-->|port 9876| B["Blender<br/>Orvyn Bridge add-on"]
+    T <-->|port 9877| N["Unity<br/>Orvyn Bridge and Game Kit"]
+    T --> F["Windows apps, weather,<br/>workspace files"]
 ```
 
-`main.py` sends input to `Orvyn.ask()` (typed in the text console, or spoken in voice mode). The agent calls Gemini, processes requested tools, returns tool results to Gemini and produces the final answer. The console receives live step events for the tool trace.
+The agent sends your request to Gemini, runs the tools Gemini asks for, and returns their results until the answer is ready. Blender and Unity each run a small bridge that receives one JSON command per line and answers with one line.
 
-Mermaid diagrams and the detailed request flow are available in [docs/architecture.md](docs/architecture.md).
+[docs/architecture.md](docs/architecture.md) has detailed diagrams of the console, approval, retry and voice parts. It was written before the Studio, Blender and Unity features.
 
-## Project Structure
+### Project structure
 
 ```text
 orvyn/
 ├── src/
-│   ├── main.py          # text console, commands and --voice option
-│   ├── modes.py         # start-up options (text or voice)
-│   ├── agent.py         # Gemini agent and conversation history
-│   ├── tools.py         # app and weather tools
-│   ├── workspace.py     # workspace sandbox
-│   ├── approval.py      # default-deny approval gate
-│   ├── ui.py            # console and live tool trace
-│   ├── resilience.py    # retry with backoff
-│   ├── errors.py        # friendly errors and logging
-│   ├── config.py        # environment and prompt configuration
-│   └── voice/
-│       ├── wakeword.py  # "Hey Orvyn" wake-word detector
-│       ├── stt.py       # speech-to-text
-│       ├── tts.py       # text-to-speech and reply cleaning
-│       ├── loop.py      # voice conversation loop
-│       ├── session.py   # starts voice mode (used by main.py and voice_main.py)
-│       └── approval.py  # spoken approval for file writes
-├── voice_main.py        # same as python -m src.main --voice
-├── orvyn_voice.bat      # Windows launcher for voice mode
-├── models/
-│   └── hey_orvyn.onnx   # trained wake-word model
-├── notebooks/
-│   └── train_wakeword_lean.ipynb  # Colab trainer for the wake-word model
-├── prompts/
-│   ├── system_v1.md
-│   └── system_v2.md
-├── evaluation/
-│   ├── prompts.json
-│   ├── run_eval.py
-│   └── results/         # created when the evaluation is run
-├── tests/               # unit, live and evaluation tests
-├── docs/
-│   ├── architecture.md
-│   ├── voice_troubleshooting.md
-│   └── wireframes/
-├── scripts/
-├── .github/workflows/
-├── .env.example
-├── orvyn.bat
-├── pytest.ini
-├── requirements.txt
-└── requirements-voice.txt
+│   ├── agent.py            # Gemini agent and conversation history
+│   ├── config.py           # settings and prompt loading
+│   ├── approval.py         # asks the user; no answer means no
+│   ├── resilience.py       # retries temporary Gemini failures
+│   ├── errors.py           # friendly errors and logging
+│   ├── tools.py            # list of all tools; apps and weather
+│   ├── workspace.py        # safe text files
+│   ├── scene_tools.py      # build, change, save and export 3D objects
+│   ├── model_tools.py      # load, analyze and improve your own models
+│   ├── picture_tools.py    # image to 3D
+│   ├── game_tools.py       # make, build and play Unity games
+│   ├── unity_link.py       # send a Blender model to Unity
+│   ├── unity_setup.py      # create and open a Unity project
+│   ├── blender/client.py   # connection to the Blender and Unity bridges
+│   ├── main.py, ui.py, modes.py        # console version
+│   ├── web_server.py, web_studio.py    # server behind Orvyn Studio
+│   ├── desktop.py          # Orvyn Studio in its own window
+│   └── voice/              # wake word, speech input and output
+├── web/                    # Orvyn Studio page (React, Vite)
+├── blender_addon/          # Orvyn Bridge for Blender
+├── unity_bridge/           # Orvyn Bridge (Editor) and Game Kit for Unity
+├── desktop/                # .exe build
+├── prompts/                # system prompts v1, v2 and v3
+├── models/                 # "Hey Orvyn" wake-word model
+├── notebooks/              # wake-word training
+├── evaluation/             # prompt evaluation
+├── scripts/                # manual test helpers
+├── tests/                  # automated tests
+├── docs/                   # diagrams, voice help, wireframes, images
+├── voice_main.py           # same as python -m src.main --voice
+├── orvyn_app.bat, orvyn_web.bat, orvyn.bat, orvyn_voice.bat
+├── build_exe.bat
+└── requirements.txt, requirements-desktop.txt, requirements-voice.txt
 ```
 
-The `workspace/` directory is created on demand and is ignored by Git.
-
 ## Testing
-
-Run the complete unit suite:
 
 ```powershell
 python -m pytest -m "not live" -q
 ```
 
-The suite includes `tests/test_voice.py` (voice approval, the voice loop, speech-to-text and text-to-speech) and `tests/test_modes.py` (text or voice start-up and the voice session), all with test doubles, so they need no microphone, speakers or voice packages. Live Gemini tests are deselected and a symlink test is skipped when symlink permission is missing.
+The tests need no API key, Blender, Unity, microphone or internet: they use stand-ins. GitHub Actions runs them on Linux with Python 3.12 for every pull request and every push to `main`.
 
-Run live Gemini tests:
+Live tests make real Gemini requests and need `GOOGLE_API_KEY`:
 
 ```powershell
 $env:RUN_LIVE_TESTS = "1"
 python -m pytest -m live
 ```
 
-Live tests require `GOOGLE_API_KEY` and make real API requests.
-
-## Prompt Evaluation
-
-Run all cases through the real agent:
+### Prompt evaluation
 
 ```powershell
 python -m evaluation.run_eval --delay 3
 ```
 
-The evaluation loads `evaluation/prompts.json`, uses a fresh agent session for each case and writes JSON and Markdown reports to `evaluation/results/`.
+This runs the 25 cases in `evaluation/prompts.json` through the real agent and writes reports to `evaluation/results/`. They cover normal questions, tool use, 3D requests, unsupported requests, hallucination and prompt injection. To compare another prompt, set `$env:ORVYN_PROMPT_VERSION = "v2"` first.
 
-To evaluate a different prompt version:
+## Troubleshooting
 
-```powershell
-$env:ORVYN_PROMPT_VERSION = "v1"
-python -m evaluation.run_eval
+| Problem | What to do |
+|---|---|
+| "I couldn't connect to the AI service" | Check the internet connection and the API key in `.env`, then restart Orvyn |
+| Blender is shown as offline | Open Blender and check that the Orvyn Bridge add-on is on and listening |
+| "The add-on is an older version" | Install `blender_addon/orvyn_bridge.py` again and restart Blender |
+| "No Unity editor was found" | In Unity Hub, open **Installs > Install Editor** and include Windows Build Support |
+| Unity reports a licence problem | Open Unity Hub, sign in, and keep it running |
+| The window does not open | Run `orvyn_web.bat` once to build the page |
+| Voice problems | See [docs/voice_troubleshooting.md](docs/voice_troubleshooting.md) |
 
-$env:ORVYN_PROMPT_VERSION = "v2"
-python -m evaluation.run_eval
-```
+`logs/` has the details of every error.
 
-## Documentation
+## Limitations
 
-- [docs/architecture.md](docs/architecture.md) - component, sequence and safety diagrams
-- [docs/voice_troubleshooting.md](docs/voice_troubleshooting.md) - fixes for common voice problems
-- [docs/wireframes/screen1_chat.png](docs/wireframes/screen1_chat.png) - planned chat screen
-- [docs/wireframes/screen2_tool_activity.png](docs/wireframes/screen2_tool_activity.png) - planned tool activity screen
-- [docs/wireframes/screen3_settings.png](docs/wireframes/screen3_settings.png) - planned settings screen
-- [notebooks/train_wakeword_lean.ipynb](notebooks/train_wakeword_lean.ipynb) - wake-word model trainer
-- [prompts/](prompts/) - versioned system prompts
-- [evaluation/prompts.json](evaluation/prompts.json) - evaluation cases
+- The app and its launchers are made for Windows.
+- Gemini, weather and speech input need internet, and Gemini has usage limits.
+- Image to 3D makes a simplified scene, not an exact copy of the picture.
+- Games are small and built from the Game Kit: three game types with coins, gates, hazards and a goal.
+- Ready-made furniture, houses, scripts, model import and Image to 3D work only in Blender.
+- The wake-word model was trained on synthetic speech, so it can vary with accent and noise.
 
-## Roadmap
+## Planned
 
-### Completed
-
-- Gemini chat and conversation history
-- Allowlisted app launching
-- Live weather through Open-Meteo
-- Workspace list, read and write tools
-- Human write approval
-- Live tool trace
-- Prompt versions
-- Prompt evaluation harness
-- Unit and live tests
-- GitHub Actions CI
-- Windows launcher
-- Voice mode with wake word, speech input, spoken replies and spoken approval
-- Architecture and UI design documents
-
-### Planned
-
-- Desktop GUI based on the existing wireframes
 - Document question answering
 - Additional specialist agents
-- Persistent memory
+- Long-term memory
 
 ## Team and Workflow
 
@@ -398,22 +398,11 @@ GitHub contributors:
 
 Development workflow:
 
-- Jira key in branch names, for example `ORV-3-tools`
-- Jira key in commit messages, for example `ORV-3 Add live weather tool`
-- One pull request per story
-- Review by a different contributor
-- Add a new prompt file rather than overwriting an existing prompt version
-
-## Limitations
-
-- App launching and workspace path handling are Windows-specific.
-- Gemini and live weather require internet access.
-- API limits or service outages can cause temporary failures.
-- Workspace operations support small text files only.
-- Voice mode needs a working microphone and speakers; speech-to-text needs internet access.
-- The wake-word model was trained on synthetic speech, so detection can vary with accent and room noise; adjust `ORVYN_WAKE_THRESHOLD` in `.env` if needed.
-- The desktop GUI is planned but not implemented.
+- A new branch and pull request for every update
+- Jira key in branch names and commit messages, for example `ORV-3-tools` and `ORV-3 Add live weather tool`
+- Review by a different contributor, and passing tests before merging
+- A new prompt file instead of changing an existing prompt version
 
 ## License
 
-No license file is currently included. This project is currently intended as an academic semester project; reuse or distribution outside the project team should only occur with the authors' permission.
+No license file is included. This is an academic semester project; please ask the authors before reusing or distributing it.
