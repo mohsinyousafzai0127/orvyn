@@ -27,7 +27,7 @@ def find_models(path: str, only: str = "") -> list:
     """The model files at this path (one file, or everything directly inside a folder).
     Raises ValueError with a reason the user can understand."""
     text = (path or "").strip().strip("\"'").strip()
-    if not (LOCAL_PATH.match(text) or (os.name != "nt" and text.startswith("/"))):   # no \\server\share
+    if not (LOCAL_PATH.match(text) or (os.name != "nt" and re.match(r"/(?!/)", text))):   # no \\server\share
         raise ValueError("Give the full path of a folder or file on this computer, for example D:\\Models\\Parts.")
     place = Path(text)
     try:
