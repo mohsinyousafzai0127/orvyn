@@ -130,7 +130,7 @@ class Looks:
             if kind in ("camera", "light"):
                 continue
             look = self._find(str(obj.get("name")))
-            color = look.get("color") or KIND_COLORS.get(kind) or PLAIN
+            color = look.get("color") or obj.get("color") or KIND_COLORS.get(kind) or PLAIN
             shown.append({**obj, "color": list(color), "shape": look.get("shape") or kind, "turn": look.get("turn", 0)})
         return shown
 

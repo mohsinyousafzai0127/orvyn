@@ -29,6 +29,7 @@ APPS = {
 }
 CONNECT_TIMEOUT = 3.0    # local, so instant if Blender is listening; Windows takes ~2 s to refuse
 REPLY_TIMEOUT = 20.0     # a big preset can take a moment; the add-on itself gives up after 15 s
+SLOW_COMMANDS = {"import_model": 125.0, "analyze_models": 125.0, "make_realistic": 125.0}   # big models take longer
 MAX_REPLY_BYTES = 1_000_000
 
 
@@ -89,7 +90,7 @@ class SceneClient:
                          f"'Listening on {HOST}:{self.port}'.")
         try:
             with sock:
-                sock.settimeout(self.reply_timeout)
+                sock.settimeout(max(self.reply_timeout, SLOW_COMMANDS.get(command, 0)))
                 sock.sendall(line.encode("utf-8"))
                 data = self._read_line(sock)
         except socket.timeout:

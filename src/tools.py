@@ -12,6 +12,7 @@ import requests
 from langchain_core.tools import tool
 
 from src.game_tools import GAME_TOOLS
+from src.model_tools import MODEL_TOOLS
 from src.scene_tools import SCENE_TOOLS
 from src.workspace import WORKSPACE_TOOLS
 
@@ -121,4 +122,4 @@ def get_weather(location: str) -> str:
     return fetch_weather(location)
 
 
-TOOLS = [open_app, get_weather] + WORKSPACE_TOOLS + SCENE_TOOLS + GAME_TOOLS
+TOOLS = [open_app, get_weather] + WORKSPACE_TOOLS + SCENE_TOOLS + MODEL_TOOLS + GAME_TOOLS
