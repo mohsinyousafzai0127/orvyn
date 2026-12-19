@@ -1,16 +1,19 @@
 """Configuration: environment variables, paths and prompt loading."""
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+# Normally the project folder. In the packaged desktop app it is the folder that holds Orvyn Studio.exe.
+FROZEN = getattr(sys, "frozen", False)
+ROOT_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent.parent
 PROMPTS_DIR = ROOT_DIR / "prompts"
 LOG_DIR = ROOT_DIR / "logs"
 
 load_dotenv(ROOT_DIR / ".env")
 
-DEFAULT_MODEL = "gemini-3.6-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 PROMPT_VERSION = os.getenv("ORVYN_PROMPT_VERSION", "v3")
 MAX_INPUT_CHARS = 2000
 

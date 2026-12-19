@@ -64,7 +64,7 @@ Open `.env` and set:
 
 ```dotenv
 GOOGLE_API_KEY=your-real-api-key
-ORVYN_MODEL=gemini-3.6-flash
+ORVYN_MODEL=gemini-3.5-flash-lite
 ```
 
 You can obtain a Gemini API key from <https://aistudio.google.com/apikey>.
@@ -106,6 +106,17 @@ Orvyn has two ways to talk to it. The text console is the default and needs only
 | Switch to voice from the text console | type `/voice`; say "goodbye" to return | |
 
 When you switch from text to voice with `/voice`, the conversation continues where it was.
+
+### Desktop app
+
+| What you want | Windows launcher |
+|---|---|
+| Orvyn Studio in its own window, from the source code | `orvyn_app.bat` |
+| Build the Windows app | `build_exe.bat` |
+
+The finished app is the whole folder `release\Orvyn Studio`; start `Orvyn Studio.exe` inside it. To share it, zip the folder **without** its `.env` file, because that file holds your Gemini API key. On the first start without a key, the app opens its settings file so the user can paste their own. Exports, scenes, games and logs are saved next to the `.exe`, and building again keeps them.
+
+The "Hey Orvyn" wake word is only in the console version; the app has a microphone button.
 
 ## Console Commands
 

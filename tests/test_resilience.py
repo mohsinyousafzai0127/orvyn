@@ -27,12 +27,17 @@ def test_classify_error_categories():
     assert classify_error(Exception("API key not valid")) == "auth"
     assert classify_error(ConnectionError("refused")) == "network"
     assert classify_error(Exception("503 UNAVAILABLE")) == "unavailable"
+    assert classify_error(Exception("504 DEADLINE_EXCEEDED. Deadline expired")) == "slow"
+    assert classify_error(type("ReadTimeout", (Exception,), {})("The read operation timed out")) == "slow"
+    assert classify_error(type("ConnectTimeout", (Exception,), {})("timed out")) == "network"
+    assert classify_error(Exception("404 NOT_FOUND. This model is no longer available")) == "model"
     assert classify_error(Exception("boom")) == "unknown"
 
 
 def test_only_temporary_errors_are_transient():
     assert is_transient(Exception("429 quota"))
     assert not is_transient(Exception("API key not valid"))
+    assert not is_transient(Exception("504 DEADLINE_EXCEEDED"))  # three tries would be three silent minutes
     assert not is_transient(Exception("boom"))
 
 
