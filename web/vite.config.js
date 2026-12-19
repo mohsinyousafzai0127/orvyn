@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
+  base: "./", // relative links, so the built page also works from inside a packaged .exe
   plugins: [react()],
   server: {
     // During `npm run dev`, pass the WebSocket and API calls on to the Python server.

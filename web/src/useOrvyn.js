@@ -8,14 +8,19 @@
 //      It runs after the first draw, and its "cleanup" function closes the socket again.
 //
 // Components never touch the WebSocket themselves. They get `state` and a few functions
-// (ask, answerApproval, clear, setApp) from this hook. That keeps them simple.
-import { useEffect, useReducer, useRef, useCallback } from "react";
+// (ask, answerApproval, runAction, listen, ...) from this hook. That keeps them simple.
+import { useEffect, useMemo, useReducer, useRef } from "react";
 
 const initialState = {
   connected: false,
   status: null,     // {app, app_name, model, prompt, tools, busy, error} from the server
   messages: [],     // the chat: {id, role, text, steps, pending, problem, seconds, tools}
   approval: null,   // the open approval question, or null
+  scene: null,      // {connected, version, port, objects, game} read from Blender or Unity
+  sceneAt: 0,       // when that arrived (for "synced 2s ago")
+  voice: { state: "idle", heard: null }, // idle, listening or speaking
+  notes: [],        // short notes shown at the top for a few seconds
+  seq: 0,           // number of the last chat event we have, so none is shown twice
 };
 
 let nextId = 1;
@@ -35,21 +40,43 @@ function updatePending(messages, change) {
   return [...list.slice(0, -1), { ...last, ...change(last) }];
 }
 
+// Remember when an approval runs out, so the countdown is right even after a page refresh.
+function withDeadline(question) {
+  return question ? { ...question, deadline: Date.now() + (question.timeout ?? 120) * 1000 } : null;
+}
+
 function reducer(state, action) {
+  if (action.seq && action.type !== "replay") {
+    if (action.seq <= state.seq) return state; // already in the replay
+    state = { ...state, seq: action.seq };
+  }
   switch (action.type) {
+    case "replay": {
+      // The whole current chat (first load, page refresh, or a recent chat): play it from the start.
+      const start = { ...state, messages: [], approval: null, seq: 0 };
+      const played = action.events.reduce(reducer, start);
+      return { ...played, seq: action.seq, approval: withDeadline(action.approval) };
+    }
+    case "scene":
+      return { ...state, scene: action, sceneAt: Date.now() };
+    case "voice":
+      return { ...state, voice: { state: action.state, heard: action.heard ?? null } };
+    case "note_gone":
+      return { ...state, notes: state.notes.filter((note) => note.id !== action.id) };
     case "connected":
       return { ...state, connected: true };
     case "disconnected":
-      return { ...state, connected: false, approval: null };
+      return { ...state, connected: false, approval: null, scene: null, voice: initialState.voice };
     case "status":
-      return { ...state, status: action };
+      // after a Blender/Unity switch the old scene is no longer the right one
+      return { ...state, status: action, scene: state.scene?.app === action.app ? state.scene : null };
     case "user":
       // Our question, plus an empty Orvyn bubble that fills up with live steps.
       return {
         ...state,
         messages: [
           ...state.messages,
-          { id: newId(), role: "user", text: action.text },
+          { id: newId(), role: "user", text: action.text, image: action.image, action: action.action },
           { id: newId(), role: "orvyn", pending: true, steps: [] },
         ],
       };
@@ -65,8 +92,8 @@ function reducer(state, action) {
         ...state,
         messages: updatePending(state.messages, (msg) => {
           const steps = [...msg.steps];
-          // the newest running step with this tool name gets the result
-          for (let i = steps.length - 1; i >= 0; i--) {
+          // results arrive in the order of the calls: the oldest running step with this name gets it
+          for (let i = 0; i < steps.length; i++) {
             if (steps[i].kind === "tool" && steps[i].name === action.name && steps[i].state === "running") {
               const failed = (action.content || "").startsWith("ERROR:");
               steps[i] = { ...steps[i], state: failed ? "failed" : "ok", result: action.content, elapsed: action.elapsed };
@@ -77,7 +104,7 @@ function reducer(state, action) {
         }),
       };
     case "approval_request":
-      return { ...state, approval: action };
+      return { ...state, approval: withDeadline(action) };
     case "approval_closed":
       return {
         ...state,
@@ -90,8 +117,10 @@ function reducer(state, action) {
       return {
         ...state,
         approval: null,
-        messages: updatePending(state.messages, () => ({
+        messages: updatePending(state.messages, (msg) => ({
           pending: false,
+          // a step that was cut off by an error never gets a result
+          steps: msg.steps.map((step) => (step.state === "running" ? { ...step, state: "failed" } : step)),
           text: action.text,
           problem: action.problem,
           seconds: action.seconds,
@@ -99,7 +128,7 @@ function reducer(state, action) {
         })),
       };
     case "info":
-      return { ...state, messages: [...state.messages, { id: newId(), role: "info", text: action.text }] };
+      return { ...state, notes: [...state.notes.slice(-2), { id: newId(), text: action.text }] };
     case "cleared":
       return { ...state, messages: [], approval: null };
     default:
@@ -137,17 +166,28 @@ export default function useOrvyn() {
     };
   }, []); // [] = run once, not after every draw
 
-  // useCallback keeps the same function between draws, so children don't redraw for nothing.
-  const send = useCallback((message) => {
-    const ws = socketRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  // useMemo keeps the same functions between draws, so children don't redraw for nothing.
+  const actions = useMemo(() => {
+    const send = (message) => {
+      const ws = socketRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+    };
+    return {
+      ask: (text, extra = {}) => send({ type: "ask", text, ...extra }),
+      answerApproval: (id, allow) => send({ type: "approval", id, allow }),
+      newChat: () => send({ type: "clear" }),
+      openChat: (id) => send({ type: "open_chat", id }),
+      setApp: (app) => send({ type: "set_app", app }),
+      runAction: (name, args = {}) => send({ type: "action", name, args }),
+      listen: () => send({ type: "listen" }),
+      stopListening: () => send({ type: "stop_listening" }),
+      setVoiceReplies: (on) => send({ type: "voice_replies", on }),
+      openFolder: (folder) => send({ type: "open_folder", folder }),
+      openUnity: () => send({ type: "open_unity" }),
+      showNote: (text) => dispatch({ type: "info", text }),
+      dismissNote: (id) => dispatch({ type: "note_gone", id }),
+    };
   }, []);
 
-  return {
-    state,
-    ask: useCallback((text) => send({ type: "ask", text }), [send]),
-    answerApproval: useCallback((id, allow) => send({ type: "approval", id, allow }), [send]),
-    clear: useCallback(() => send({ type: "clear" }), [send]),
-    setApp: useCallback((app) => send({ type: "set_app", app }), [send]),
-  };
+  return { state, actions };
 }
