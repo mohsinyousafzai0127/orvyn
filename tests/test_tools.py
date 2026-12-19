@@ -114,7 +114,7 @@ def test_only_allowlisted_tools_are_exposed():
         "add_object", "list_objects", "set_color", "move_object", "rotate_object", "scale_object",
         "delete_object", "clear_scene", "save_scene", "add_box", "add_house",
         "run_blender_script", "export_model", "make_game", "build_game_exe", "play_game",
-        "import_models", "analyze_models", "make_realistic",
+        "import_models", "analyze_models", "make_realistic", "build_from_picture", "send_to_unity",
     }
 
 

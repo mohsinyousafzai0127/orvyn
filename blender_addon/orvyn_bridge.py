@@ -37,7 +37,7 @@ except ImportError:  # running under pytest, outside Blender
 bl_info = {
     "name": "Orvyn Bridge",
     "author": "Orvyn",
-    "version": (1, 6, 0),
+    "version": (1, 7, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar (N) > Orvyn",
     "description": "Lets the Orvyn assistant add and edit objects through a local socket",
@@ -250,7 +250,7 @@ COLOR_NAMES = {
     "silver": (0.75, 0.75, 0.78), "grey": (0.5, 0.5, 0.5), "gray": (0.5, 0.5, 0.5),
     "dark grey": (0.15, 0.15, 0.15), "black": (0.02, 0.02, 0.02),
 }
-PART_SHAPES = ("cube", "sphere", "cylinder", "cone")
+PART_SHAPES = ("cube", "sphere", "cylinder", "cone", "roof")
 
 
 def resolve_color(value):
@@ -343,6 +343,11 @@ def script_part(name, shape, size, location=(0, 0, 0), rotation=(0, 0, 0), color
         bmesh.ops.create_cube(bm, size=1.0)
     elif shape == "sphere":
         bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.5)
+    elif shape == "roof":  # a gable roof; its ridge runs along x before rotation
+        a, b, c, d = (bm.verts.new((x, y, -0.5)) for x, y in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)))
+        p, q = bm.verts.new((-0.5, 0, 0.5)), bm.verts.new((0.5, 0, 0.5))
+        for face in ((d, c, b, a), (a, b, q, p), (c, d, p, q), (b, c, q), (d, a, p)):
+            bm.faces.new(face)
     else:  # cylinder, or cone (top radius 0); the axis is z before rotation
         bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=0.5,
                               radius2=0.0 if shape == "cone" else 0.5, depth=1.0)
@@ -351,7 +356,7 @@ def script_part(name, shape, size, location=(0, 0, 0), rotation=(0, 0, 0), color
     bm.to_mesh(mesh)
     bm.free()
     if smooth is None:
-        smooth = shape != "cube"   # round shapes look better smooth; boxes keep sharp faces
+        smooth = shape not in ("cube", "roof")   # round shapes look better smooth; boxes keep sharp faces
     if smooth:
         for polygon in mesh.polygons:
             polygon.use_smooth = True
@@ -361,6 +366,7 @@ def script_part(name, shape, size, location=(0, 0, 0), rotation=(0, 0, 0), color
     obj.location = location
     obj.rotation_euler = [math.radians(d) for d in rotation]
     obj["orvyn_kind"] = "part" if parent_obj else "model"
+    obj["orvyn_shape"] = shape
     if bevel > 0:
         modifier = obj.modifiers.new("Bevel", "BEVEL")
         modifier.width = bevel
@@ -636,13 +642,18 @@ def list_objects():
             "parent": obj.parent.name if obj.parent else None,
         })
         if obj.get("orvyn_kind") == "part" and _model_color(obj) is not None:
-            objects[-1]["color"] = _model_color(obj)   # for Orvyn's preview of loaded models
+            objects[-1]["color"] = _model_color(obj)   # for Orvyn's preview
+        if obj.type == "EMPTY" and obj.children:
+            objects[-1]["shape"] = "group"             # only its parts can be seen
+        elif "orvyn_shape" in obj:
+            sideways = obj["orvyn_shape"] == "roof" and abs(math.sin(obj.matrix_world.to_euler().z)) > 0.7
+            objects[-1]["shape"] = "roof_y" if sideways else obj["orvyn_shape"]
     return objects
 
 
 def _model_color(obj):
-    """The plain colour of a loaded part's first material, from 0 to 1, or None."""
-    if obj.type != "MESH" or obj.parent is None or "orvyn_source" not in obj.parent:
+    """The plain colour of a part's first material, from 0 to 1, or None."""
+    if obj.type != "MESH":
         return None
     material = next((m for m in obj.data.materials if m), None)
     if material is None:
@@ -779,10 +790,10 @@ def run_script(code):
 EXPORT_FORMATS = {".fbx", ".obj", ".glb"}
 
 
-def export_model(path, name=""):
+def export_model(path, name="", embed=False):
     """Export one object (with its parts) or the whole scene as .fbx, .obj or .glb for Unity and others.
 
-    Orvyn chooses the folder and asks before overwriting.
+    Orvyn chooses the folder and asks before overwriting. embed packs the texture pictures into an .fbx.
     """
     path = str(path or "").strip()
     ext = os.path.splitext(path)[1].lower()
@@ -804,7 +815,8 @@ def export_model(path, name=""):
             view_layer.objects.active = targets[0]
         only_selected = targets is not None
         if ext == ".fbx":
-            bpy.ops.export_scene.fbx(filepath=path, use_selection=only_selected, apply_scale_options="FBX_SCALE_ALL")
+            bpy.ops.export_scene.fbx(filepath=path, use_selection=only_selected, apply_scale_options="FBX_SCALE_ALL",
+                                     path_mode="COPY" if embed else "AUTO", embed_textures=bool(embed))
         elif ext == ".glb":
             bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=only_selected)
         else:
@@ -1296,7 +1308,7 @@ COMMANDS = {
     "make_realistic": make_realistic,
 }
 READ_ONLY = {"ping", "list_objects", "export_model", "analyze_models"}
-SLOW = {"import_model", "make_realistic", "analyze_models"}   # big files may take longer than REPLY_TIMEOUT
+SLOW = {"import_model", "make_realistic", "analyze_models", "export_model"}   # big files may take longer than REPLY_TIMEOUT
 
 
 def _fail(message: str) -> dict:

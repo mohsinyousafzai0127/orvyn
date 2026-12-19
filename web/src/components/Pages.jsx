@@ -24,7 +24,7 @@ const PAINT = {
   purple: [0.45, 0.1, 0.7], wood: [0.55, 0.35, 0.17], white: [1, 1, 1], black: [0.02, 0.02, 0.02],
 };
 
-export function ObjectsPage({ scene, approval, blocked, actions, onSave }) {
+export function ObjectsPage({ scene, app, approval, blocked, actions, onSave, onSendToUnity }) {
   const objects = listedObjects(scene);
   const isPending = pendingDelete(approval);
   const [painting, setPainting] = useState(null); // name of the object whose colours are shown
@@ -61,6 +61,7 @@ export function ObjectsPage({ scene, approval, blocked, actions, onSave }) {
             )}
           </div>
           <button className="btn small" disabled={blocked} onClick={() => setPainting(painting === obj.name ? null : obj.name)}>Colour</button>
+          {app === "blender" && <button className="btn small" disabled={blocked} onClick={() => onSendToUnity(obj.name)}>To Unity</button>}
           <button className="btn small danger" disabled={blocked} onClick={() => actions.runAction("delete_object", { name: obj.name })}>Delete</button>
         </div>
       ))}

@@ -49,6 +49,7 @@ namespace Orvyn
                 { "clear_scene", (new string[0], a => ClearScene()) },
                 { "save_scene", (new[] { "name", "overwrite" }, SaveScene) },
                 { "build_game", (new[] { "level" }, a => OrvynGameBuilder.Build(a.Dict("level"))) },
+                { "place_model", (new[] { "path", "name", "role", "x", "y", "width", "depth", "height", "min_size", "turn", "dangerous", "move", "overwrite" }, PlaceModel) },
                 { "build_exe", (new[] { "path", "title" }, a => OrvynExeBuilder.StartBuild(a.Text("path"), a.Text("title"))) },
                 { "build_status", (new string[0], a => OrvynExeBuilder.Status()) },
             };
@@ -338,6 +339,15 @@ namespace Orvyn
             t.position += new Vector3(0, shift, 0);
             return $"Scaled '{go.name}' by {Fmt(factor)}.";
         }
+
+        static object PlaceModel(Args a) => OrvynModels.Place(new OrvynModels.Options
+        {
+            Path = a.Text("path"), Name = a.Name(), Role = a.Text("role"),
+            X = a.Number("x", -500, 500, 0), Y = a.Number("y", -500, 500, 0),
+            Size = new Vector3(a.Number("width", 0.1, 200, 2), a.Number("height", 0.1, 200, 2), a.Number("depth", 0.1, 200, 2)),
+            MinSize = a.Number("min_size", 0.1, 100, 1), Turn = a.Number("turn", -360, 360, 0), Move = a.Number("move", 0, 50, 0),
+            Dangerous = a.Flag("dangerous"), Overwrite = a.Flag("overwrite"),
+        });
 
         static object DeleteObject(Args a)
         {

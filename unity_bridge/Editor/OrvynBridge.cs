@@ -25,6 +25,7 @@ namespace Orvyn
     {
         public const int Port = 9877;
         const int ReplyTimeoutMs = 15000;       // Orvyn itself waits 20 s
+        const int ModelTimeoutMs = 120000;      // importing a big model takes longer
         const int MaxRequestBytes = 1000000;
         const string AutoStartKey = "OrvynBridge.AutoStart";
 
@@ -140,7 +141,7 @@ namespace Orvyn
             {
                 reply = OrvynCommands.Fail("The request was empty.");
             }
-            else if (IsBuildStatus(line))
+            else if (CommandOf(line) == "build_status")
             {
                 // answered right here: during a build Unity's main thread is frozen
                 reply = OrvynMiniJson.Serialize(new Dictionary<string, object> { { "ok", true }, { "result", OrvynExeBuilder.Status() } });
@@ -149,7 +150,7 @@ namespace Orvyn
             {
                 var job = new Job { Line = line };
                 Jobs.Enqueue(job);
-                reply = job.Done.Wait(ReplyTimeoutMs)
+                reply = job.Done.Wait(CommandOf(line) == "place_model" ? ModelTimeoutMs : ReplyTimeoutMs)
                     ? job.Reply
                     : OrvynCommands.Fail("Unity did not answer in time. Is a dialog open, or is Unity busy compiling?");
             }
@@ -157,16 +158,16 @@ namespace Orvyn
             stream.Write(bytes, 0, bytes.Length);
         }
 
-        static bool IsBuildStatus(string line)
+        static string CommandOf(string line)
         {
             try
             {
                 return OrvynMiniJson.Parse(line) is Dictionary<string, object> request
-                       && request.TryGetValue("command", out object command) && command as string == "build_status";
+                       && request.TryGetValue("command", out object command) ? command as string : null;
             }
             catch (Exception)
             {
-                return false;
+                return null;
             }
         }
 

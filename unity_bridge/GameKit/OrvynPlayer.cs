@@ -10,6 +10,7 @@ namespace Orvyn.GameKit
         public float jumpHeight = 1.4f;
         public float gravity = -20f;
         public int colourIndex;
+        public Renderer colourTarget;   // shows the player's colour; empty = the player itself (set by place_model)
 
         public static OrvynPlayer Instance { get; private set; }
         CharacterController controller;
@@ -23,7 +24,7 @@ namespace Orvyn.GameKit
         {
             Instance = this;
             controller = GetComponent<CharacterController>();
-            body = GetComponentInChildren<Renderer>();
+            body = colourTarget != null ? colourTarget : GetComponentInChildren<Renderer>();
             spawn = transform.position;
             startColour = colourIndex;
         }

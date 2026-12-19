@@ -9,7 +9,7 @@ function connectionText(status, connected, scene) {
   return ["on", `${status.app_name}${version ? ` ${version}` : ""} connected · port ${scene.port}`];
 }
 
-export default function Header({ status, connected, scene, busy, actions, onExport }) {
+export default function Header({ status, connected, scene, busy, actions, onExport, onSendToUnity }) {
   const app = status?.app ?? "blender";
   const [light, text] = connectionText(status, connected, scene);
   const blocked = !connected || busy;
@@ -49,6 +49,7 @@ export default function Header({ status, connected, scene, busy, actions, onExpo
           {status?.voice_replies ? "🔊 Voice replies on" : "🔇 Voice replies off"}
         </button>
         <button className="btn" disabled={blocked} onClick={() => actions.runAction("clear_scene")}>Clear scene</button>
+        {app === "blender" && <button className="btn" disabled={blocked || !scene?.connected} onClick={onSendToUnity}>Send to Unity</button>}
         <button className="btn primary" disabled={blocked} onClick={onExport}>{app === "unity" ? "Build .exe" : "Export model"}</button>
       </div>
     </header>

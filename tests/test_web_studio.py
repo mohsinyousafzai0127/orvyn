@@ -11,7 +11,7 @@ pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
-from src import approval, game_tools, scene_tools, web_studio  # noqa: E402
+from src import approval, game_tools, picture_tools, scene_tools, web_studio  # noqa: E402
 from src.blender.client import set_client  # noqa: E402
 from src.errors import MESSAGES  # noqa: E402
 from src.web_server import OrvynSession, create_app  # noqa: E402
@@ -347,6 +347,15 @@ def test_cancelled_microphone_is_ignored():
 
 
 # ----- reference image -----
+def test_a_picture_alone_means_rebuild_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(web_studio, "describe_image", lambda url: "a red chair")
+    client, session = connect(tmp_path)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "ask", "text": " ", "image": "data:image/png;base64,AAAA"})
+        read_until(ws, "answer")
+    assert session.orvyn.asked[0].startswith("Rebuild this picture as a 3D scene.")
+
+
 def test_reference_image_is_described_within_the_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(web_studio, "describe_image", lambda url: "a red chair " * 400)
     client, session = connect(tmp_path)
@@ -355,6 +364,9 @@ def test_reference_image_is_described_within_the_limit(tmp_path, monkeypatch):
         read_until(ws, "answer")
         ws.send_json({"type": "ask", "text": "build this", "image": "https://example.com/a.png"})
         assert "PNG" in read_until(ws, "info")["text"]
+    assert picture_tools.has_picture()      # for build_from_picture
+    session.clear()
+    assert not picture_tools.has_picture()
     (asked,) = session.orvyn.asked
     assert asked.startswith("build this") and "a red chair" in asked and len(asked) <= 2000
 

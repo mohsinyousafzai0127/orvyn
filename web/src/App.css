@@ -325,3 +325,8 @@ textarea::placeholder { color: #bdb5e6; opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 3s !important; transition: none !important; }
 }
+
+.modes.two { grid-template-columns: 1fr 1fr; }
+.mode:hover { border-color: var(--line-strong, rgba(255, 255, 255, 0.35)); }
+.form label.check { display: flex; align-items: center; gap: 8px; }
+.form label.check input { width: auto; }

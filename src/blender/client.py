@@ -29,7 +29,8 @@ APPS = {
 }
 CONNECT_TIMEOUT = 3.0    # local, so instant if Blender is listening; Windows takes ~2 s to refuse
 REPLY_TIMEOUT = 20.0     # a big preset can take a moment; the add-on itself gives up after 15 s
-SLOW_COMMANDS = {"import_model": 125.0, "analyze_models": 125.0, "make_realistic": 125.0}   # big models take longer
+SLOW_COMMANDS = {"import_model": 125.0, "analyze_models": 125.0, "make_realistic": 125.0,
+                 "export_model": 125.0, "place_model": 125.0}   # big models take longer
 MAX_REPLY_BYTES = 1_000_000
 
 

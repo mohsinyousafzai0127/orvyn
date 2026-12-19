@@ -23,7 +23,7 @@ export default function Composer({ status, voice, connected, busy, approval, act
   const boxRef = useRef(null);
   const fileRef = useRef(null);
   const listening = voice.state === "listening";
-  const canSend = connected && !busy && text.trim();
+  const canSend = connected && !busy && (text.trim() || image); // a picture alone means "rebuild this"
   const canTalk = connected && voice.state !== "speaking" && (!busy || approval);
 
   const talk = useCallback(() => {
@@ -73,6 +73,7 @@ export default function Composer({ status, voice, connected, busy, approval, act
   }
 
   let placeholder = `Ask Orvyn to build something in ${status?.app_name ?? "Blender"}…`;
+  if (image) placeholder = "Press Send to rebuild the picture in 3D, or say what you want from it…";
   if (listening) placeholder = "Listening…";
   else if (voice.state === "speaking") placeholder = "Orvyn is speaking…";
   else if (voice.heard) placeholder = `Heard: “${voice.heard}”`;
@@ -108,7 +109,7 @@ export default function Composer({ status, voice, connected, busy, approval, act
             <img src={image.url} alt="" /> <span>{image.name}</span> ✕
           </button>
         ) : (
-          <button type="button" className="chip" onClick={() => fileRef.current.click()} title="Orvyn looks at the picture and uses it for your request">
+          <button type="button" className="chip" onClick={() => fileRef.current.click()} title="Attach a photo or sketch and Orvyn rebuilds it in 3D">
             📎 Reference image
           </button>
         )}
