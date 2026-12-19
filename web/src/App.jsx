@@ -9,6 +9,7 @@ import ApprovalCard from "./components/ApprovalCard.jsx";
 import Composer from "./components/Composer.jsx";
 import RightPanel from "./components/RightPanel.jsx";
 import FileDialog from "./components/FileDialog.jsx";
+import UnityDialog from "./components/UnityDialog.jsx";
 import { ActivityPage, FilesPage, GamePage, ObjectsPage } from "./components/Pages.jsx";
 import { listedObjects } from "./format.js";
 
@@ -26,6 +27,7 @@ export default function App() {
   const { connected, status, messages, approval, scene, sceneAt, voice, notes } = state;
   const [page, setPage] = useState("chat");
   const [dialog, setDialog] = useState(null); // "export", "save", "build" or null
+  const [sending, setSending] = useState(null); // name of the model in the "Send to Unity" dialog, or null
   const busy = Boolean(status?.busy);
   const blocked = !connected || busy;
   const app = status?.app ?? "blender";
@@ -47,7 +49,7 @@ export default function App() {
   return (
     <div className="studio">
       <Header status={status} connected={connected} scene={scene} busy={busy} actions={actions}
-        onExport={() => setDialog(app === "unity" ? "build" : "export")} />
+        onExport={() => setDialog(app === "unity" ? "build" : "export")} onSendToUnity={() => setSending("")} />
       <Sidebar page={page} onPage={setPage} status={status} blocked={blocked} actions={actions} />
 
       <main className="center">
@@ -68,7 +70,7 @@ export default function App() {
               {messages.map((message) => <ChatMessage key={message.id} message={message} waiting={Boolean(approval)} />)}
             </div>
           )}
-          {page === "objects" && <ObjectsPage scene={scene} approval={approval} blocked={blocked} actions={actions} onSave={() => setDialog("save")} />}
+          {page === "objects" && <ObjectsPage scene={scene} app={app} approval={approval} blocked={blocked} actions={actions} onSave={() => setDialog("save")} onSendToUnity={setSending} />}
           {page === "game" && (
             <GamePage scene={scene} app={app} blocked={blocked} actions={actions} onBuild={() => setDialog("build")} onChat={() => setPage("chat")} />
           )}
@@ -83,6 +85,9 @@ export default function App() {
       </main>
 
       <RightPanel scene={scene} sceneAt={sceneAt} app={app} approval={approval} blocked={blocked} actions={actions} />
+      {sending !== null && (
+        <UnityDialog objects={listedObjects(scene)} start={sending} onRun={actions.runAction} onClose={() => setSending(null)} />
+      )}
       {dialog && (
         <FileDialog kind={dialog} objects={listedObjects(scene)} game={scene?.game} onRun={actions.runAction} onClose={() => setDialog(null)} />
       )}

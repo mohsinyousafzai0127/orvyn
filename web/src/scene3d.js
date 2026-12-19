@@ -104,6 +104,12 @@ function solids(obj) {
   }
   const center = [x, y, bottom + h / 2];
   const half = [w / 2, d / 2, h / 2];
+  if (shape === "roof" || shape === "roof_y") {
+    // roof() draws the ridge along x; for a ridge along y, x and y are swapped
+    if (shape === "roof") return [roof(x - w / 2, y - d / 2, bottom, x + w / 2, y + d / 2, obj.top)];
+    return [roof(y - d / 2, x - w / 2, bottom, y + d / 2, x + w / 2, obj.top)
+      .map((face) => ({ ...face, corners: face.corners.map(([a, b, c]) => [b, a, c]).reverse() }))];
+  }
   if (shape === "cone") return [round(center, half, 2, 1, 0.02)];
   if (shape === "cylinder") {
     // the odd one out of the three sizes is the cylinder's axis (a wheel is thin along y)
@@ -175,7 +181,8 @@ export function buildScene(objects, viewName) {
   const { eye, project } = VIEWS[viewName];
   const parts = [];
   for (const obj of objects) {
-    if (!obj.size || Math.max(...obj.size) < 0.001) continue; // groups have no shape of their own
+    // groups have no shape of their own, only their parts do
+    if (!obj.size || Math.max(...obj.size) < 0.001 || obj.shape === "group") continue;
     for (const faces of solids(obj)) {
       const corners = faces.flatMap((face) => face.corners);
       const space = bounds(corners);

@@ -17,7 +17,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Optional
 
-from src import config, game_tools, scene_tools
+from src import config, game_tools, scene_tools, unity_link
 from src.blender.client import APPS, SceneClient, get_port
 
 logger = logging.getLogger("orvyn")
@@ -31,13 +31,15 @@ ACTIONS = {
     "set_color": (scene_tools.set_color, "Change colour"),
     "build_game_exe": (game_tools.build_game_exe, "Build Windows .exe"),
     "play_game": (game_tools.play_game, "Play game"),
+    "send_to_unity": (unity_link.send_to_unity, "Send to Unity"),
 }
 
 
 def action_label(name: str, args: dict) -> str:
     """The short text shown in the chat for a button press, for example 'Delete object: chair'."""
     subject = args.get("name") or args.get("filename") or ""
-    return ACTIONS[name][1] + (f": {subject}" if subject else "")
+    role = f" as {args['role']}" if name == "send_to_unity" and args.get("role") in unity_link.ROLES else ""
+    return ACTIONS[name][1] + (f": {subject}" if subject else "") + role
 
 
 # ---------- how objects look in the live preview ----------
@@ -131,7 +133,7 @@ class Looks:
                 continue
             look = self._find(str(obj.get("name")))
             color = look.get("color") or obj.get("color") or KIND_COLORS.get(kind) or PLAIN
-            shown.append({**obj, "color": list(color), "shape": look.get("shape") or kind, "turn": look.get("turn", 0)})
+            shown.append({**obj, "color": list(color), "shape": look.get("shape") or obj.get("shape") or kind, "turn": look.get("turn", 0)})
         return shown
 
 
@@ -175,9 +177,13 @@ class GameCard:
             self.data.update(exe="building", name=_exe_name(args.get("name", "")), started=time.time(), error="")
 
     def on_result(self, tool: str, result: str) -> None:
+        failed = result.startswith("ERROR:")
+        if tool == "send_to_unity" and "starter game was built" in result:
+            level = unity_link.STARTER_LEVEL
+            self.data = {"title": level["title"], "mode": level["mode"], "counts": {"coin": 6, "goal": 1},
+                         "spec": True, "scene": True, "exe": "none", "name": ""}
         if self.data is None:
             return
-        failed = result.startswith("ERROR:")
         if tool == "make_game":
             self.data["scene"] = not failed
         elif tool == "build_game_exe":

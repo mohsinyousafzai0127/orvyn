@@ -51,7 +51,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from src import approval, config, web_studio
+from src import approval, config, picture_tools, web_studio
 from src.blender.client import set_client
 from src.config import ConfigError
 from src.errors import MESSAGES, friendly_error, setup_logging
@@ -181,6 +181,7 @@ class OrvynSession:
         # The system prompt and the 3D connection both read ORVYN_3D_APP, so set it and rebuild.
         # This only changes this running server; your .env file is never touched.
         os.environ["ORVYN_3D_APP"] = app
+        picture_tools.set_picture("")
         self.start_orvyn()
         self.chats.new(app)
         return None
@@ -192,6 +193,7 @@ class OrvynSession:
         chat = self.chats.open(chat_id)
         if chat is None:
             return "That chat is no longer available."
+        picture_tools.set_picture("")
         if chat["app"] != config.get_3d_app():
             os.environ["ORVYN_3D_APP"] = chat["app"]
             self.start_orvyn()
@@ -243,6 +245,7 @@ class OrvynSession:
                 reply, tools, problem = self.error or MESSAGES["unknown"], [], True
             else:
                 if image:
+                    picture_tools.set_picture(image)   # build_from_picture looks at the picture itself
                     text = self._with_image(text, image)
                 reply = self.orvyn.ask(text, on_step=self.send)
                 tools = list(self.orvyn.last_tool_calls)
@@ -301,6 +304,7 @@ class OrvynSession:
         return {"type": "answer", "text": reply, "problem": failed, "seconds": round(seconds, 1), "tools": [name]}
 
     def clear(self) -> None:
+        picture_tools.set_picture("")
         self.chats.new(config.get_3d_app())
         if self.orvyn is not None:
             self.orvyn.reset()
@@ -580,6 +584,8 @@ def create_app(orvyn_factory=None, approval_timeout: float = APPROVAL_TIMEOUT,
 
     async def ask(message: dict, by_voice: bool = False) -> None:
         text, image = str(message.get("text", "")), str(message.get("image") or "")
+        if image and not text.strip():
+            text = "Rebuild this picture as a 3D scene."
         if image and (len(image) > web_studio.MAX_IMAGE_CHARS or not web_studio.IMAGE_URL.match(image)):
             hub.publish({"type": "info", "text": "Please choose a PNG, JPEG or WebP picture smaller than 4 MB."})
             return
