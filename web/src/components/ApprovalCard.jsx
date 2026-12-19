@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { clock } from "../format.js";
 
-const VERBS = { DELETE: "delete it", OVERWRITE: "overwrite it", REPLACE: "replace it", RUN: "run it", LOAD: "load them", CHANGE: "change it", BUILD: "build it" };
+const VERBS = { DELETE: "delete it", OVERWRITE: "overwrite it", REPLACE: "replace it", RUN: "run it", LOAD: "load them", CHANGE: "change it", BUILD: "build it", CREATE: "create it", OPEN: "open it" };
 
 // "Orvyn wants to DELETE the object 'chair'" -> normal case, with the name in bold
 function Description({ text }) {
-  const calm = text.replace(/\b(DELETE ALL|DELETE|OVERWRITE|REPLACE|RUN|LOAD|CHANGE ALL|CHANGE|BUILD)\b/g, (word) => word.toLowerCase());
+  const calm = text.replace(/\b(DELETE ALL|DELETE|OVERWRITE|REPLACE|RUN|LOAD|CHANGE ALL|CHANGE|BUILD|CREATE|OPEN)\b/g, (word) => word.toLowerCase());
   return calm.split(/('[^'\n]+')/g).map((part, i) => (/^'.+'$/.test(part) ? <strong key={i}>{part.slice(1, -1)}</strong> : part));
 }
 
@@ -26,7 +26,7 @@ export default function ApprovalCard({ approval, onAnswer }) {
     <div className="approval" role="alertdialog" aria-label="Approval needed">
       <div className="approval-head">
         <span className="approval-title">Approval needed</span>
-        <span className="badge">{script ? "Runs a script" : verb === "LOAD" ? "Reads your files" : verb === "BUILD" ? "Builds in your scene" : verb === "CHANGE" ? "Changes the scene" : "Destructive"}</span>
+        <span className="badge">{script ? "Runs a script" : verb === "LOAD" ? "Reads your files" : verb === "BUILD" ? "Builds in your scene" : verb === "CREATE" || verb === "OPEN" ? "Sets up Unity" : verb === "CHANGE" ? "Changes the scene" : "Destructive"}</span>
       </div>
       <p className="approval-text"><Description text={sentence} /></p>
       {script && <pre className="script">{script}</pre>}

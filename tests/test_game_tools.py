@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from src import approval, config, game_tools
+from src import approval, config, game_tools, unity_setup
 from src.blender import client as client_module
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -121,16 +121,17 @@ def test_broken_json_is_reported(unity):
     assert result.startswith("ERROR: The level plan is not valid JSON") and unity.sent == []
 
 
-def test_make_game_is_unity_only(monkeypatch):
+def test_make_game_also_works_from_blender_mode(monkeypatch):
     monkeypatch.setenv("ORVYN_3D_APP", "blender")
-    original = client_module.get_client()
-    fake = FakeUnity()
-    client_module.set_client(fake)
-    try:
-        assert "only works in Unity" in game_tools.make_game.invoke({"level_json": json.dumps(gates_plan())})
-        assert fake.sent == []
-    finally:
-        client_module.set_client(original)
+    sent = []
+
+    class Unity:
+        def send(self, command, **args):
+            sent.append(command)
+            return {"ok": True, "result": "Built it."}
+    monkeypatch.setattr(unity_setup, "client_for", lambda app: Unity() if app == "unity" else None)
+    assert game_tools.make_game.invoke({"level_json": json.dumps(gates_plan())}) == "Built it."
+    assert sent == ["build_game"]
 
 
 def test_unity_knows_build_game_and_the_game_kit_exists():
@@ -256,9 +257,11 @@ def test_replacing_a_build_needs_approval(builder):
     assert "did not approve" in build() and fake.sent == []
 
 
-def test_build_game_exe_is_unity_only(monkeypatch):
+def test_build_game_exe_also_works_from_blender_mode(builder, monkeypatch):
+    fake = builder([{"state": "done", "message": "Built."}])
     monkeypatch.setenv("ORVYN_3D_APP", "blender")
-    assert "only works in Unity" in build()
+    monkeypatch.setattr(game_tools, "client_for", {"unity": fake}.get)
+    assert "Built." in build()
 
 
 def test_play_game_starts_only_built_games(builder, monkeypatch):
@@ -278,7 +281,7 @@ def test_unity_knows_build_exe_and_build_status():
     commands = (ROOT / "unity_bridge" / "Editor" / "OrvynCommands.cs").read_text(encoding="utf-8")
     assert '{ "build_exe",' in commands and '{ "build_status",' in commands
     builder_cs = (ROOT / "unity_bridge" / "Editor" / "OrvynExeBuilder.cs").read_text(encoding="utf-8")
-    assert "BuildPipeline.BuildPlayer" in builder_cs and "EditorApplication.delayCall" in builder_cs
+    assert "BuildPipeline.BuildPlayer" in builder_cs and "EditorApplication.update += next" in builder_cs and "delayCall +=" not in builder_cs
 
 
 def test_the_prompt_asks_for_an_exe_after_make_game():

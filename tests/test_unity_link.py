@@ -1,7 +1,8 @@
 """Tests for sending a Blender model into the Unity game. Both programs are replaced by fakes."""
 import pytest
 
-from src import approval, scene_tools, unity_link, web_studio
+from src import approval, scene_tools, unity_link, unity_setup, web_studio
+from src.blender import client as client_module
 from src.config import ROOT_DIR
 from src.game_tools import check_level
 
@@ -38,6 +39,7 @@ def bad(error):
 def apps(monkeypatch, tmp_path):
     pair = {"blender": FakeApp(list_objects=ok([CAR])), "unity": FakeApp(list_objects=ok(GAME), place_model=ok("Placed."))}
     monkeypatch.setattr(unity_link, "client_for", pair.get)
+    monkeypatch.setattr(unity_setup, "client_for", pair.get)
     monkeypatch.setattr(scene_tools, "EXPORTS_DIR", tmp_path)
     approval.clear_approver()
     yield pair
@@ -98,7 +100,7 @@ def test_replacing_a_sent_model_needs_approval(apps):
 
 def test_unity_is_checked_before_anything_is_exported(apps):
     apps["unity"].replies["ping"] = bad("Unity is not connected.")
-    assert send() == "ERROR: Unity is not connected."
+    assert send() == unity_setup.ASK_FOLDER      # no folder window here, so Orvyn asks for the folder in the chat
     assert not apps["blender"].calls("export_model")
     apps["blender"].replies["list_objects"] = bad("Blender is not connected.")
     assert send() == "ERROR: Blender is not connected."
@@ -123,7 +125,7 @@ def test_old_bridges_are_explained(apps):
 @pytest.mark.parametrize("app", ["blender", "unity"])
 def test_both_apps_are_reached_from_either_mode(monkeypatch, app):
     monkeypatch.setenv("ORVYN_3D_APP", app)
-    monkeypatch.setattr(unity_link, "get_client", lambda: "shared")
+    monkeypatch.setattr(client_module, "get_client", lambda: "shared")
     other = "unity" if app == "blender" else "blender"
     assert unity_link.client_for(app) == "shared"
     assert unity_link.client_for(other).app_name.lower() == other
