@@ -64,7 +64,7 @@ Open `.env` and set:
 
 ```dotenv
 GOOGLE_API_KEY=your-real-api-key
-ORVYN_MODEL=gemini-3.6-flash
+ORVYN_MODEL=gemini-3.5-flash-lite
 ```
 
 You can obtain a Gemini API key from <https://aistudio.google.com/apikey>.
